@@ -16,7 +16,7 @@ fn blank_scene() -> Scene {
         liquid_bottom: [0.0; 5], liquid_level: [0.0; 5], liquid_pool: [0.0; 5], pool_surface: [0.0; 96],
         star_centre: origin, star_brightness: 0.0, flood_level: 0.0, falling_power: 0.0,
         falling_power_cell: 0.0, held_power: 0.0, held_power_cell: 0.0, falling_liquid: 0.0,
-        leech_centre: origin, leech_size: 0.0, heart_pulse: 0.0,
+        leech_centre: origin, leech_size: 0.0, heart_pulse: 0.0, anemia_share: 0.0,
     }
 }
 

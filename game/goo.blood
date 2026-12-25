@@ -151,7 +151,7 @@ pub struct Goo {
     pub burst_row_mask: u32,
     pub burst_centre: Point,
     /// Single cells waiting to be splashed.
-    pub splash_cells: [Cell; 5],
+    pub splash_cells: [Cell; 13],
     pub splash_count: u64,
     /// Where the leech sits, and how much of it has come out, from 0 to 1.
     pub leech: Point,
@@ -188,7 +188,7 @@ pub fn Goo.new(game: Game, calm: bool) -> Goo {
     let no_ring = Ring { active: false, centre: Point { x: 0.0, y: 0.0 }, age_ms: 0.0, strength: 0.0 }
     Goo {
         calm, clear_style: .Mixed, burst_row_mask: 0, burst_centre: Point { x: 0.0, y: 0.0 }, star: no_ring,
-        splash_cells: [Cell.default(); 5], splash_count: 0, leech: Point { x: 5.0, y: 0.0 }, leech_size: 0.0,
+        splash_cells: [Cell.default(); 13], splash_count: 0, leech: Point { x: 5.0, y: 0.0 }, leech_size: 0.0,
         flood_ms: 0.0, age_ms: 0.0, last_falling: game.falling, glide_across: Spring.default(),
         glide_down: Spring.default(), lean: Spring.default(), stretch: Spring.default(),
         twist: Spring.default(), jiggle: 0.0, wetness: [0.0; 240], merges: [no_merge; 2],
@@ -419,6 +419,10 @@ fn react(mut goo: Goo, game: Game, event: Event, hard_dropped: bool) {
             begin_burst(mut goo, row_mask)
         }
         .Leeched { cell } => queue_splash(mut goo, cell)
+        .Ruptured { cells, cell_count } => {
+            for i in 0..cell_count { queue_splash(mut goo, cells[i]) }
+            goo.dip.velocity += DIP_KICK
+        }
         .Cured { .. } => begin_ring(mut goo, Point { x: 5.0, y: 14.0 }, HARD_DROP_IMPACT)
         .Beat => { goo.dip.velocity += BEAT_KICK }
         .Cleared { row_mask, row_count, .. } => {

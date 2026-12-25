@@ -12,8 +12,11 @@ export const POWERS: Record<number, Power> = {
   5: { name: "leech", description: "eats the tallest column" },
   6: { name: "heartbeat", description: "drop on the beat" },
   7: { name: "metastasis", description: "spreads. clear its source" },
+  9: { name: "anemia", description: "clear it within 10 pieces" },
 }
 export const TUMOR = 7
+export const ANEMIA = 9
+const ANEMIA_PIECES = 10
 const SPREAD_MS = 8000
 const TRANSFUSION_PIECES = 5
 const CLOT_MS = 10000
@@ -39,7 +42,7 @@ export function createPowerList() {
   }
 
   const carried = addLine("carried")
-  const running = new Map([1, 2, 4, 5, 6, TUMOR].map(power => [power, addLine("running")]))
+  const running = new Map([1, 2, 4, 5, 6, TUMOR, ANEMIA].map(power => [power, addLine("running")]))
 
   function showLine(line: Line, power: number, share: number) {
     line.element.hidden = share <= 0
@@ -62,8 +65,13 @@ export function createPowerList() {
         [5, status.leechLeftMs / LEECH_MS],
         [6, status.heartbeatLeftMs / HEARTBEAT_MS],
         [TUMOR, status.spreadsInMs / SPREAD_MS],
+        [ANEMIA, status.anemiaPiecesLeft / ANEMIA_PIECES],
       ]
       for (const [power, share] of shares) showLine(running.get(power)!, power, Math.min(1, share))
+      const left = status.anemiaPiecesLeft
+      const warning = `${left} ${left === 1 ? "piece" : "pieces"} left to clear it`
+      const anemia = running.get(ANEMIA)!
+      if (left > 0 && anemia.description.textContent !== warning) anemia.description.textContent = warning
     },
   }
 }

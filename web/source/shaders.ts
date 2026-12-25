@@ -13,7 +13,7 @@ import {
   COLUMNS, HIDDEN_ROWS, LIQUID_CAPACITY, MERGE_CAPACITY, PREVIEW_COUNT, RING_CAPACITY, ROWS, SCENE_FIELDS,
   STRIP_LOOKUP_LENGTH, VISIBLE_ROWS, WAVE_COLUMNS,
 } from "./engine.ts"
-import { TUMOR } from "./powers.ts"
+import { ANEMIA, TUMOR } from "./powers.ts"
 import { BOARD_LEFT, BOARD_TOP, STAGE_COLUMNS, STAGE_ROWS, TEXT_AREAS } from "./layout.ts"
 
 const SCENE_UNIFORMS = SCENE_FIELDS.map(field => {
@@ -155,6 +155,19 @@ const POWER_MARKS = `
 const int POWER_SYMBOLS[${POWER_SYMBOLS.length}] = int[${POWER_SYMBOLS.length}](${POWER_SYMBOLS.join(", ")});
 const float SYMBOL_DOT = .1;
 
+/** A pale, empty block with the blood running out of it. */
+vec4 mark_anemia(vec4 printed, vec2 within_cell) {
+  float edge_distance = rounded_box_distance(within_cell, vec2(.46), .16);
+  if (edge_distance > 0.) return printed;
+  float hurry = 3. + 9. * (1. - anemia_share);
+  float blink = .75 + .25 * sin(goo_seconds * hurry);
+  if (edge_distance > -.09) return vec4(PAPER, blink);
+  float surface = .37 - .74 * anemia_share + sin(within_cell.x * 9. + goo_seconds * 5.) * .035;
+  float below = within_cell.y - surface;
+  if (below < 0.) return vec4(PAPER, .10);
+  return vec4(below < .06 ? vec3(1., .62, .66) : vec3(.80, .05, .16), .95);
+}
+
 /** A tumor is black with a red core that throbs. What it infects goes dark and veined. */
 vec4 mark_sickness(vec4 printed, int power, vec2 within_cell) {
   float edge_distance = rounded_box_distance(within_cell, vec2(.46), .16);
@@ -176,6 +189,7 @@ vec4 mark_sickness(vec4 printed, int power, vec2 within_cell) {
 
 /** A cell that holds a power glows, with the power's symbol on it. */
 vec4 mark_power(vec4 printed, int power, vec2 within_cell) {
+  if (power == ${ANEMIA}) return mark_anemia(printed, within_cell);
   if (power >= ${TUMOR}) return mark_sickness(printed, power, within_cell);
   if (power == 0 || rounded_box_distance(within_cell, vec2(.43), .12) > 0.) return printed;
   ivec2 symbol_dot = ivec2(floor(within_cell / SYMBOL_DOT + 3.5));

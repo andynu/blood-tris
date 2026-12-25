@@ -78,6 +78,8 @@ pub struct Scene {
     pub leech_size: f32,
     /// 1 on a heartbeat, fading until the next.
     pub heart_pulse: f32,
+    /// How much blood is left in an anemic block, from 1 to 0.
+    pub anemia_share: f32,
 }
 
 const HEART_PULSE_FADE_MS: f32 = 130.0
@@ -90,6 +92,8 @@ fn draw_powers(game: Game, goo: Goo, mut scene: Scene) {
     scene.falling_liquid = if game.powers.falling_melts { 1.0 } else { 0.0 }
     scene.leech_centre = goo.leech
     scene.leech_size = goo.leech_size
+    let anemia_left = std.num.min(game.powers.anemia_pieces_left, ANEMIA_PIECES)
+    scene.anemia_share = if anemia_left == 0 { 1.0 } else { anemia_left.to_f32() / ANEMIA_PIECES.to_f32() }
     scene.heart_pulse = 0.0
     if game.since_beat_ms() is .Some(since_beat_ms) {
         scene.heart_pulse = std.f32.exp(-since_beat_ms.to_f32() / HEART_PULSE_FADE_MS)

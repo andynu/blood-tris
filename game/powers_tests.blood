@@ -30,7 +30,7 @@ fn count_events(game: Game, wanted: Event) -> u32 {
 
 test "about one piece in forty carries a power, and every power turns up" {
     let game = Game.new(3)
-    let counts: [u32; 9] = [0; 9]
+    let counts: [u32; 10] = [0; 10]
     for _ in 0..40000u32 {
         let (power, cell) = deal_power(mut game)
         assert cell < 4
@@ -278,6 +278,73 @@ test "a leech goes for sick blocks it can reach, and leaves buried ones" {
     assert !game.has_tumor() && game.kind_at(ROWS - 1, 4) == EMPTY
 }
 
+// ---- anemia ----
+
+/// Lock a piece without letting it fill a row or pile up.
+fn place_harmless_piece(mut game: Game) {
+    game.powers.falling = NO_POWER
+    game.falling = Piece { kind: KIND_O, rotation: 0, row: 6, column: 8 }
+    game.cells[cell_index(6, 8)] = EMPTY
+    press(mut game, BUTTON_HARD_DROP)
+    for row in 0..(ROWS - 3) {
+        for column in 0..COLUMNS { game.cells[cell_index(row, column)] = EMPTY }
+    }
+}
+
+fn anemic_game() -> Game {
+    let game = game_with(KIND_O)
+    draw_floor(mut game, ["#######...", "#######...", "#######..."])
+    game.falling = Piece { kind: KIND_O, rotation: 0, row: 6, column: 0 }
+    game.powers.falling = ANEMIA
+    game.powers.falling_cell = 2
+    press(mut game, BUTTON_HARD_DROP)
+    // Move it into the floor, where it is out of the way.
+    for i in 0..CELL_COUNT { game.cell_powers[i] = NO_POWER }
+    game.cell_powers[cell_index(ROWS - 1, 2)] = ANEMIA
+    for column in 0..2i32 {
+        game.cells[cell_index(ROWS - 4, column)] = EMPTY
+        game.cells[cell_index(ROWS - 5, column)] = EMPTY
+    }
+    game
+}
+
+test "anemia gives ten pieces, then takes eight blocks" {
+    let game = anemic_game()
+    assert game.powers.anemia_pieces_left == 10
+    for _ in 0..9u32 { place_harmless_piece(mut game) }
+    assert game.powers.anemia_pieces_left == 1 && game.has_power(ANEMIA)
+    let filled_before = filled_cell_count(game)
+    game.powers.falling = NO_POWER
+    game.falling = Piece { kind: KIND_O, rotation: 0, row: 6, column: 3 }
+    press(mut game, BUTTON_HARD_DROP)
+    assert game.powers.anemia_pieces_left == 0 && !game.has_power(ANEMIA)
+    assert game.kind_at(ROWS - 1, 2) == EMPTY
+    assert filled_cell_count(game) == filled_before + 4 - 8
+    for i in 0..CELL_COUNT {
+        if game.cells[i] == EMPTY { assert game.cell_powers[i] == NO_POWER }
+    }
+}
+
+test "clearing the anemic block in time saves the rest" {
+    let game = game_ready_for(NO_POWER)
+    game.powers.anemia_pieces_left = 1
+    game.cell_powers[cell_index(ROWS - 4, 5)] = ANEMIA
+    let filled_before = filled_cell_count(game)
+    set_off_by_clearing(mut game)
+    assert game.powers.anemia_pieces_left == 0
+    assert count_events(game, .AnemiaCleared) == 1
+    assert filled_cell_count(game) == filled_before + 4 - 10
+    assert game.score > 0
+}
+
+test "a rupture on a small stack takes what there is" {
+    let game = game_with(KIND_O)
+    draw_floor(mut game, ["###......."])
+    game.cell_powers[cell_index(ROWS - 1, 1)] = ANEMIA
+    rupture(mut game)
+    assert filled_cell_count(game) == 0
+}
+
 // ---- everything at once ----
 
 test "random play with powers everywhere stays sound" (seed: u64) {
@@ -302,7 +369,7 @@ test "random play with powers everywhere stays sound" (seed: u64) {
                         world.game.cells[cell_index(row, column)] = KIND_J
                     }
                 }
-                let planted = (std.rand.splitmix_word(step_index, row.to_u64()) % 8 + 1).to_u8()
+                let planted = (std.rand.splitmix_word(step_index, row.to_u64()) % 9 + 1).to_u8()
                 world.game.cell_powers[cell_index(row, (gap + 3) % COLUMNS)] = planted
                 world.game.cell_powers[cell_index(row, gap)] = NO_POWER
             }

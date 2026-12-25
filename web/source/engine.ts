@@ -81,6 +81,7 @@ export const SCENE_FIELDS: SceneField[] = [
   { name: "leech_centre", type: "point", count: 1 },
   { name: "leech_size", type: "number", count: 1 },
   { name: "heart_pulse", type: "number", count: 1 },
+  { name: "anemia_share", type: "number", count: 1 },
 ]
 
 export type GameEvent =
@@ -105,6 +106,9 @@ export type GameEvent =
   | { type: "infected" }
   | { type: "tumorRemoved" }
   | { type: "cured"; healedCount: number; points: number }
+  | { type: "anemiaLanded" }
+  | { type: "anemiaCleared" }
+  | { type: "ruptured" }
 
 function decodeEvent(numbers: Int32Array): GameEvent | undefined {
   const [code, first, second, third, fourth] = numbers
@@ -130,6 +134,9 @@ function decodeEvent(numbers: Int32Array): GameEvent | undefined {
     case 19: return { type: "infected" }
     case 20: return { type: "tumorRemoved" }
     case 21: return { type: "cured", healedCount: first, points: second }
+    case 22: return { type: "anemiaLanded" }
+    case 23: return { type: "anemiaCleared" }
+    case 24: return { type: "ruptured" }
     default: return undefined
   }
 }
@@ -157,6 +164,8 @@ export type Status = {
   heartbeatLeftMs: number
   /** Until the tumor on the board spreads. 0 when there is none. */
   spreadsInMs: number
+  /** Pieces until the anemia on the board ruptures. 0 when there is none. */
+  anemiaPiecesLeft: number
 }
 
 type Exports = {
@@ -170,6 +179,7 @@ type Exports = {
   bloodtris_set_clear_style(world: number, worldCount: number, style: number): void
   bloodtris_draw_spray(world: number, worldCount: number, mass: number, massLength: number): number
   bloodtris_debug_set_power(world: number, worldCount: number, power: number, cell: number): void
+  bloodtris_debug_set_anemia(world: number, worldCount: number, piecesLeft: number): void
   bloodtris_debug_set_cell_power(world: number, worldCount: number, row: number, column: number, power: number): void
   bloodtris_debug_set_level(world: number, worldCount: number, level: number): void
   bloodtris_toggle_pause(world: number, worldCount: number): void
@@ -195,7 +205,7 @@ const MASS_LENGTH = MASS_COLUMNS * MASS_ROWS
 export const CLEAR_STYLES = ["mixed", "slosh", "burst"] as const
 export type ClearStyle = (typeof CLEAR_STYLES)[number]
 
-const STATUS_LENGTH = 17
+const STATUS_LENGTH = 18
 const NUMBERS_PER_EVENT = 6
 const EVENT_CAPACITY = 64
 const STACK_TEXELS_LENGTH = COLUMNS * STRIP_CAPACITY * 4
@@ -261,12 +271,13 @@ function createEngine(game: Exports) {
       const [
         phase, score, clearedRows, level, heldKind, holdUsed, rowsToNextLevel, stackHeight, boostFactor,
         boostThousandths, carriedPower, linePiecesLeft, clotLeftMs, isMelting, leechLeftMs, heartbeatLeftMs,
-        spreadsInMs,
+        spreadsInMs, anemiaPiecesLeft,
       ] = new Int32Array(game.memory.buffer, status, STATUS_LENGTH)
       return {
         phase: PHASES[phase], score, clearedRows, level, heldKind, holdUsed: holdUsed === 1, rowsToNextLevel,
         stackHeight, boostFactor, boostShare: boostThousandths / 1000, carriedPower, linePiecesLeft,
         clotLeftMs, isMelting: isMelting === 1, leechLeftMs, heartbeatLeftMs, spreadsInMs,
+        anemiaPiecesLeft,
       }
     },
     takeEvents(): GameEvent[] {
@@ -286,6 +297,9 @@ function createEngine(game: Exports) {
     /** Puts a power in one of the falling piece's four cells. */
     debugSetPower(power: number, cell: number) {
       game.bloodtris_debug_set_power(world, 1, power, cell)
+    },
+    debugSetAnemia(piecesLeft: number) {
+      game.bloodtris_debug_set_anemia(world, 1, piecesLeft)
     },
     debugSetCellPower(row: number, column: number, power: number) {
       game.bloodtris_debug_set_cell_power(world, 1, row, column, power)

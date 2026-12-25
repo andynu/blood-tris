@@ -24,7 +24,16 @@ pub const TUMOR: u8 = 7
 /// A block it has spread to. Rows with one of these clear, but pay nothing.
 pub const INFECTED: u8 = 8
 /// One more than the largest value a cell's power can have.
-const CELL_POWER_KINDS: u64 = 9
+const CELL_POWER_KINDS: u64 = 10
+
+/// The other bad thing. Clear it before ten more pieces land, or it takes some
+/// blocks with it, from anywhere on the board.
+pub const ANEMIA: u8 = 9
+pub const ANEMIA_ODDS: u64 = 80
+pub const ANEMIA_FIRST_LEVEL: u32 = 2
+pub const ANEMIA_PIECES: u32 = 10
+/// How many blocks a rupture removes, its own included.
+pub const RUPTURE_BLOCKS: u64 = 8
 
 pub const TUMOR_ODDS: u64 = 80
 pub const TUMOR_FIRST_LEVEL: u32 = 3
@@ -53,7 +62,6 @@ pub const BEAT_TOLERANCE_MS: u32 = 110
 pub const BEAT_BOOST_MS: u32 = 5000
 
 @repr(C)
-@derive(Copy)
 pub struct Powers {
     /// The power in the falling piece, and which of its four cells holds it.
     pub falling: u8,
@@ -69,6 +77,9 @@ pub struct Powers {
     /// Time since the tumor last spread.
     pub spread_ms: u32,
     spread_count: u64,
+    /// Pieces left to land before the anemia on the board ruptures.
+    pub anemia_pieces_left: u32,
+    rupture_count: u64,
     /// One piece in this many carries a power. 0 for never.
     pub odds: u32,
     pieces_dealt: u64,
@@ -78,7 +89,7 @@ fn new_powers() -> Powers {
     Powers {
         falling: NO_POWER, falling_cell: 0, held: NO_POWER, held_cell: 0, line_pieces_left: 0,
         falling_melts: false, melt_next: false, clot_left_ms: 0, leech_left_ms: 0, heartbeat_left_ms: 0,
-        spread_ms: 0, spread_count: 0, odds: POWER_ODDS, pieces_dealt: 0,
+        spread_ms: 0, spread_count: 0, anemia_pieces_left: 0, rupture_count: 0, odds: POWER_ODDS, pieces_dealt: 0,
     }
 }
 
@@ -99,6 +110,10 @@ fn deal_power(mut game: Game) -> (u8, u32) {
     if may_be_tumor && std.rand.splitmix_word(draw, 3) % TUMOR_ODDS == 0 {
         return (TUMOR, (std.rand.splitmix_word(draw, 2) % CELLS_PER_PIECE).to_u32())
     }
+    let may_be_anemia = game.level >= ANEMIA_FIRST_LEVEL && game.powers.held != ANEMIA && !game.has_power(ANEMIA)
+    if may_be_anemia && std.rand.splitmix_word(draw, 4) % ANEMIA_ODDS == 0 {
+        return (ANEMIA, (std.rand.splitmix_word(draw, 2) % CELLS_PER_PIECE).to_u32())
+    }
     if draw % game.powers.odds.to_u64() != 0 { return (NO_POWER, 0) }
     let choice = std.rand.splitmix_word(draw, 1) % POWER_DRAWS
     let cell = std.rand.splitmix_word(draw, 2) % CELLS_PER_PIECE
@@ -115,6 +130,11 @@ fn place_power(mut game: Game, cells: [Cell; 4]) {
     if game.powers.falling == TUMOR {
         game.powers.spread_ms = 0
         emit(mut game, .TumorLanded)
+    }
+    if game.powers.falling == ANEMIA {
+        // This piece is about to be counted too, and it is not one of the ten.
+        game.powers.anemia_pieces_left = ANEMIA_PIECES + 1
+        emit(mut game, .AnemiaLanded)
     }
 }
 
@@ -149,8 +169,8 @@ fn pour_falling_piece(mut game: Game) {
 // ---- setting off ----
 
 /// How many of each power lie in the rows about to be cleared.
-fn powers_in_rows(game: Game, row_mask: u32) -> [u32; 9] {
-    let counts: [u32; 9] = [0; 9]
+fn powers_in_rows(game: Game, row_mask: u32) -> [u32; 10] {
+    let counts: [u32; 10] = [0; 10]
     for row in 0..ROWS {
         if row_mask & row_bit(row) == 0 { continue }
         for column in 0..COLUMNS { counts[game.cell_powers[cell_index(row, column)].to_u64()] += 1 }
@@ -158,7 +178,7 @@ fn powers_in_rows(game: Game, row_mask: u32) -> [u32; 9] {
     counts
 }
 
-fn set_off_powers(mut game: Game, counts: [u32; 9]) {
+fn set_off_powers(mut game: Game, counts: [u32; 10]) {
     for power in 1..=POWER_COUNT {
         for _ in 0..counts[power.to_u64()] { set_off(mut game, power) }
     }
@@ -209,7 +229,7 @@ pub fn Game.tallest_cell(game: Game) -> Option<Cell> {
 pub fn Game.leech_meal(game: Game) -> Option<Cell> {
     for row in 0..ROWS {
         for column in 0..COLUMNS {
-            if game.cell_powers[cell_index(row, column)] < TUMOR { continue }
+            if !is_sick(game.cell_powers[cell_index(row, column)]) { continue }
             let is_covered = false
             for above in 0..row {
                 if game.kind_at(above, column) != EMPTY { is_covered = true }
@@ -262,7 +282,11 @@ fn drop_on_beat(mut game: Game) {
 
 // ---- the tumor ----
 
-pub fn Game.has_tumor(game: Game) -> bool { game.cell_powers.any({ power => power == TUMOR }) }
+fn is_sick(power: u8) -> bool { power == TUMOR || power == INFECTED }
+
+pub fn Game.has_power(game: Game, wanted: u8) -> bool { game.cell_powers.any({ power => power == wanted }) }
+
+pub fn Game.has_tumor(game: Game) -> bool { game.has_power(TUMOR) }
 
 pub fn Game.infected_count(game: Game) -> u32 {
     let infected_count: u32 = 0
@@ -279,7 +303,7 @@ fn healthy_row_count(game: Game, row_mask: u32) -> u32 {
         if row_mask & row_bit(row) == 0 { continue }
         let is_healthy = true
         for column in 0..COLUMNS {
-            if game.cell_powers[cell_index(row, column)] >= TUMOR { is_healthy = false }
+            if is_sick(game.cell_powers[cell_index(row, column)]) { is_healthy = false }
         }
         if is_healthy { healthy_count += 1 }
     }
@@ -300,7 +324,7 @@ fn can_catch_it(game: Game, row: i32, column: i32) -> bool {
     if game.kind_at(row, column) == EMPTY || game.cell_powers[cell_index(row, column)] != NO_POWER { return false }
     for neighbor in cells_beside(Cell { row, column }) {
         if !is_inside(neighbor.row, neighbor.column) { continue }
-        if game.cell_powers[cell_index(neighbor.row, neighbor.column)] >= TUMOR { return true }
+        if is_sick(game.cell_powers[cell_index(neighbor.row, neighbor.column)]) { return true }
     }
     false
 }
@@ -336,4 +360,65 @@ fn cure(mut game: Game, healed_count: u32) {
     }
     let points = add_points(mut game, CURE_POINTS * healed_count * game.level)
     emit(mut game, .Cured { healed_count, points })
+}
+
+// ---- anemia ----
+
+/// Count the piece that has just landed, once any rows it filled are gone.
+fn run_anemia(mut game: Game) {
+    if game.powers.anemia_pieces_left == 0 { return }
+    if !game.has_power(ANEMIA) {
+        game.powers.anemia_pieces_left = 0
+        emit(mut game, .AnemiaCleared)
+        return
+    }
+    game.powers.anemia_pieces_left -= 1
+    if game.powers.anemia_pieces_left == 0 { rupture(mut game) }
+}
+
+/// The filled cell that `skipped` others come before, reading down from the top.
+fn filled_cell(game: Game, skipped: u64) -> Cell {
+    let left = skipped
+    for row in 0..ROWS {
+        for column in 0..COLUMNS {
+            if game.kind_at(row, column) == EMPTY { continue }
+            if left == 0 { return Cell { row, column } }
+            left -= 1
+        }
+    }
+    Cell { row: 0, column: 0 }
+}
+
+fn remove_block(mut game: Game, cell: Cell) {
+    let index = cell_index(cell.row, cell.column)
+    if game.cell_powers[index] == TUMOR { emit(mut game, .TumorRemoved) }
+    game.cells[index] = EMPTY
+    game.cell_powers[index] = NO_POWER
+}
+
+/// Take out the anemic block and some others. Nothing falls, so they leave holes.
+fn rupture(mut game: Game) {
+    let cells = [Cell.default(); 8]
+    let removed: u64 = 0
+    for row in 0..ROWS {
+        for column in 0..COLUMNS {
+            if game.cell_powers[cell_index(row, column)] != ANEMIA || removed >= RUPTURE_BLOCKS { continue }
+            cells[removed] = Cell { row, column }
+            removed += 1
+            remove_block(mut game, Cell { row, column })
+        }
+    }
+    while removed < RUPTURE_BLOCKS {
+        let filled_count: u64 = 0
+        for kind in game.cells {
+            if kind != EMPTY { filled_count += 1 }
+        }
+        if filled_count == 0 { break }
+        game.powers.rupture_count += 1
+        let draw = std.rand.splitmix_word(game.seed + POWER_SEED_OFFSET + 2, game.powers.rupture_count)
+        cells[removed] = filled_cell(game, draw % filled_count)
+        remove_block(mut game, cells[removed])
+        removed += 1
+    }
+    emit(mut game, .Ruptured { cells, cell_count: removed })
 }

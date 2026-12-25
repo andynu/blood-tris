@@ -162,6 +162,13 @@ export function createSound() {
       case "infected":
         playSquelch(0.1)
         return playTone({ from: 155, to: 110, seconds: 0.2, volume: 0.06, shape: "sawtooth" })
+      case "anemiaLanded":
+        playTone({ from: 330, to: 208, seconds: 0.5, volume: 0.1, shape: "triangle" })
+        return playTone({ from: 311, to: 196, seconds: 0.5, volume: 0.08, delay: 0.12, shape: "triangle" })
+      case "ruptured":
+        playKick()
+        return playNoise({ from: 2200, to: 130, seconds: 0.6, volume: 0.24, sharpness: 0.8 })
+      case "anemiaCleared":
       case "tumorRemoved": return playTone({ from: 220, to: 293.66, seconds: 0.25, volume: 0.11, shape: "triangle" })
       case "cured": return playPower()
       case "beat": return playHeartbeat()

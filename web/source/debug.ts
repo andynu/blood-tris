@@ -5,6 +5,8 @@
 //   5 to 0    set up one row with a power in it: transfusion, clot, hemorrhage, melt, leech, heartbeat
 //   -         drop a tumor on some rubble
 //   =         four rows with a tumor that has spread, ready to cure
+//   [         drop an anemic piece on some rubble
+//   ]         the same rubble, one piece from rupturing
 //   b         how rows clear: mixed, slosh or burst
 //   l         one level up
 //
@@ -19,7 +21,7 @@
 import {
   type Button, BUTTONS, CLEAR_STYLES, type ClearStyle, COLUMNS, type Engine, HIDDEN_ROWS, ROWS, STEP_MS,
 } from "./engine.ts"
-import { TUMOR } from "./powers.ts"
+import { ANEMIA, TUMOR } from "./powers.ts"
 
 const KIND_LETTERS = " IOTSZJL"
 const HIGHEST_DEBUG_LEVEL = 20
@@ -83,10 +85,17 @@ export function createDebugTools(engine: Engine, clock: Clock, settings: Setting
     clock.run(0, 0)
   }
 
-  function setUpTumor() {
+  function setUpBadPiece(power: number) {
     setBoard([...ROWS_TO_CLEAR.map(row => row.replace("S", ".")), ...ROWS_BELOW])
     setFalling("T", 2, 2, 3)
-    engine.debugSetPower(TUMOR, 1)
+    engine.debugSetPower(power, 1)
+    clock.run(0, 0)
+  }
+
+  function setUpRupture() {
+    setUpBadPiece(0)
+    engine.debugSetCellPower(ROWS - 5, 4, ANEMIA)
+    engine.debugSetAnemia(1)
     clock.run(0, 0)
   }
 
@@ -98,7 +107,7 @@ export function createDebugTools(engine: Engine, clock: Clock, settings: Setting
   }
 
   function showNotice() {
-    notice.textContent = `debug. 1 to 4: rows, 5 to 0: powers, - tumor, = cure, then space. b: ${settings.clearStyle}. l: level up.`
+    notice.textContent = `debug. 1 to 4: rows, 5 to 0: powers, - tumor, = cure, [ anemia, ] rupture, then space. b: ${settings.clearStyle}. l: level up.`
     notice.hidden = false
   }
 
@@ -107,7 +116,9 @@ export function createDebugTools(engine: Engine, clock: Clock, settings: Setting
     if (/^[1-4]$/.test(event.key)) setUpClear(Number(event.key))
     const power = KEYS_FOR_POWERS.indexOf(event.key) + 1
     if (power > 0) setUpPower(power)
-    if (event.key === "-") setUpTumor()
+    if (event.key === "-") setUpBadPiece(TUMOR)
+    if (event.key === "[") setUpBadPiece(ANEMIA)
+    if (event.key === "]") setUpRupture()
     if (event.key === "=") setUpCure()
     if (event.key === "b") {
       settings.clearStyle = CLEAR_STYLES[(CLEAR_STYLES.indexOf(settings.clearStyle) + 1) % CLEAR_STYLES.length]

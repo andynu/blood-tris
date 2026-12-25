@@ -99,6 +99,10 @@ pub enum Event {
     /// The tumor is gone, but not what it infected.
     TumorRemoved,
     Cured { healed_count: u32, points: u32 },
+    AnemiaLanded,
+    AnemiaCleared,
+    /// The first `cell_count` of `cells` are gone.
+    Ruptured { cells: [Cell; 8], cell_count: u64 },
 }
 
 /// `@repr(C)` because the whole game lives in memory that JavaScript allocates.
@@ -535,6 +539,7 @@ fn lock_falling_piece(mut game: Game) {
         if cures { cure(mut game, sick_count) } else if removes_tumor { emit(mut game, .TumorRemoved) }
         set_off_powers(mut game, power_counts)
     }
+    run_anemia(mut game)
     game.hold_used = false
     spawn_from_queue(mut game)
 }
