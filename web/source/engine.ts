@@ -25,6 +25,9 @@ export const STRIP_LOOKUP_LENGTH = 384
 export const PREVIEW_COUNT = 5
 export const MERGE_CAPACITY = 2
 export const RING_CAPACITY = 3
+export const LIQUID_CAPACITY = 4
+export const POOL_CAPACITY = 2
+export const WAVE_COLUMNS = 48
 
 export type SceneField = { name: string; type: "number" | "point"; count: number }
 
@@ -61,6 +64,14 @@ export const SCENE_FIELDS: SceneField[] = [
   { name: "preview_cells", type: "point", count: PREVIEW_COUNT * 4 },
   { name: "strip_count", type: "number", count: 1 },
   { name: "strip_edges", type: "number", count: STRIP_CAPACITY + 1 },
+  { name: "liquid_top", type: "number", count: LIQUID_CAPACITY },
+  { name: "liquid_bottom", type: "number", count: LIQUID_CAPACITY },
+  { name: "liquid_level", type: "number", count: LIQUID_CAPACITY },
+  { name: "liquid_pool", type: "number", count: LIQUID_CAPACITY },
+  { name: "pool_surface", type: "number", count: POOL_CAPACITY * WAVE_COLUMNS },
+  { name: "star_centre", type: "point", count: 1 },
+  { name: "star_brightness", type: "number", count: 1 },
+  { name: "flood_level", type: "number", count: 1 },
 ]
 
 export type GameEvent =

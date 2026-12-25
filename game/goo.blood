@@ -142,6 +142,9 @@ pub struct Goo {
     pub streaks: Streaks,
     /// The whole board gives a little under a hard drop.
     pub dip: Spring,
+    pub slosh: Slosh,
+    /// Where the latest piece locked, to splash from there.
+    pub last_landing_column: f32,
 }
 
 pub fn Goo.new(game: Game, calm: bool) -> Goo {
@@ -156,7 +159,7 @@ pub fn Goo.new(game: Game, calm: bool) -> Goo {
         glide_down: Spring.default(), lean: Spring.default(), stretch: Spring.default(),
         twist: Spring.default(), jiggle: 0.0, wetness: [0.0; 240], merges: [no_merge; 2],
         rings: [no_ring; 3], streaks: Streaks { active: false, piece: no_piece, distance: 0, age_ms: 0.0 },
-        dip: Spring.default(),
+        dip: Spring.default(), slosh: Slosh.new(), last_landing_column: 0.0,
     }
 }
 
@@ -255,7 +258,17 @@ fn begin_ring(mut goo: Goo, centre: Point, strength: f32) {
 }
 
 /// Wetness belongs to cells, so it comes down with the rows above a clear.
+/// The liquid leaves the rows it touched damp.
 fn drop_wetness(mut goo: Goo, row_mask: u32) {
+    for row in 0..ROWS {
+        let touches_cleared_row = (row > 0 && row_mask & row_bit(row - 1) != 0)
+            || (row < ROWS - 1 && row_mask & row_bit(row + 1) != 0)
+        if !touches_cleared_row { continue }
+        for column in 0..COLUMNS {
+            let index = cell_index(row, column)
+            goo.wetness[index] = std.f32.max(goo.wetness[index], SOAKED_WETNESS)
+        }
+    }
     let target_row = ROWS - 1
     for distance_from_floor in 0..ROWS {
         let source_row = ROWS - 1 - distance_from_floor
@@ -301,11 +314,15 @@ fn react(mut goo: Goo, game: Game, event: Event, hard_dropped: bool) {
         .Locked { piece } => {
             let impact = if hard_dropped { HARD_DROP_IMPACT } else { SOFT_LANDING_IMPACT }
             begin_merge(mut goo, game, piece, impact)
-            begin_ring(mut goo, middle_of_cells(piece), impact)
+            let middle = middle_of_cells(piece)
+            begin_ring(mut goo, middle, impact)
+            goo.last_landing_column = middle.x
+            goo.slosh.hurry()
         }
-        .Cleared { .. } => {
+        .Cleared { row_mask, .. } => {
             // The rows under a merging piece are moving, so let it set at once.
             for merge in mut goo.merges { merge.active = false }
+            goo.slosh.begin(row_mask, goo.last_landing_column)
         }
         _ => {}
     }
@@ -361,6 +378,7 @@ pub fn Goo.advance(mut goo: Goo, game: Game, first_new_event: u64) {
     if spawned { greet_piece(mut goo, game.falling) } else { follow_piece(mut goo, game.falling) }
     advance_piece(mut goo)
     advance_impacts(mut goo)
+    goo.slosh.advance()
 }
 
 // ---- what a merge looks like at its age ----

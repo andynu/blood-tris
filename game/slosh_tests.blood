@@ -1,0 +1,211 @@
+namespace bloodtris
+
+fn wait_slosh_ms(mut slosh: Slosh, duration_ms: u32) {
+    for _ in 0..(duration_ms / STEP_MS) { slosh.advance() }
+}
+
+fn solid_strip_count(slosh: Slosh) -> i32 {
+    let solid_count: i32 = 0
+    for i in 0..slosh.strip_count {
+        if !slosh.strips[i].draining { solid_count += 1 }
+    }
+    solid_count
+}
+
+fn is_close(first: f32, second: f32, tolerance: f32) -> bool { std.f32.abs(first - second) <= tolerance }
+
+fn assert_on_the_grid(slosh: Slosh) {
+    assert slosh.strip_count == ROWS.to_u64()
+    let edges = slosh.strip_edges()
+    for row in 0..=ROWS { assert edges[row.to_u64()] == (row - HIDDEN_ROWS).to_f32() }
+}
+
+const BOTTOM_ROW: u32 = 8388608
+const FOURTH_ROW_UP: u32 = 1048576
+
+test "the row masks used here mean what their names say" {
+    assert BOTTOM_ROW == row_bit(ROWS - 1)
+    assert FOURTH_ROW_UP == row_bit(ROWS - 4)
+}
+
+// ---- the pile of strips ----
+
+test "with nothing draining, strips are the board rows" {
+    assert_on_the_grid(Slosh.new())
+}
+
+test "a clear holds the stack up, then lets it down onto the grid" {
+    let slosh = Slosh.new()
+    slosh.begin(BOTTOM_ROW, 5.0)
+    assert slosh.strip_count == 25 && solid_strip_count(slosh) == ROWS
+    // The rows above belong one lower than they are drawn. Nothing jumps on the first frame.
+    assert slosh.row_lift(ROWS - 1) == 1.0
+    let previous_lift = 1.0f32
+    let steps_until_landing = (STACK_LANDS_MS / STEP_MS.to_f32()).to_u32()
+    for _ in 1..steps_until_landing {
+        slosh.advance()
+        assert slosh.row_lift(ROWS - 1) <= previous_lift
+        previous_lift = slosh.row_lift(ROWS - 1)
+    }
+    assert previous_lift < 0.1
+    wait_slosh_ms(mut slosh, 400)
+    assert_on_the_grid(slosh)
+}
+
+test "the bounce is small and never sinks into the floor" {
+    let slosh = Slosh.new()
+    slosh.begin(BOTTOM_ROW, 5.0)
+    wait_slosh_ms(mut slosh, 480)
+    let highest = 0.0f32
+    while slosh.pools[0].active {
+        highest = std.f32.max(highest, slosh.row_lift(ROWS - 1))
+        assert slosh.row_lift(ROWS - 1) >= 0.0
+        slosh.advance()
+    }
+    assert highest > 0.02 && highest < 0.12
+}
+
+test "only rows above a cleared row are lifted" {
+    let slosh = Slosh.new()
+    slosh.begin(FOURTH_ROW_UP | BOTTOM_ROW, 5.0)
+    assert slosh.row_lift(ROWS - 1) == 1.0
+    assert slosh.row_lift(ROWS - 2) == 1.0
+    assert slosh.row_lift(ROWS - 3) == 2.0
+    assert slosh.row_lift(0) == 2.0
+}
+
+test "a second clear while the first drains keeps every board row" {
+    let slosh = Slosh.new()
+    slosh.begin(BOTTOM_ROW, 2.0)
+    wait_slosh_ms(mut slosh, 100)
+    slosh.begin(BOTTOM_ROW, 8.0)
+    assert slosh.strip_count == 26 && solid_strip_count(slosh) == ROWS
+    assert slosh.row_lift(ROWS - 1) == 2.0
+    // A third pushes the oldest out instead of overflowing.
+    wait_slosh_ms(mut slosh, 50)
+    slosh.begin(BOTTOM_ROW, 8.0)
+    assert slosh.strip_count == 26 && solid_strip_count(slosh) == ROWS
+    wait_slosh_ms(mut slosh, 1000)
+    assert_on_the_grid(slosh)
+}
+
+test "clears as fast as they can come never lose or add a row" (seed: u64) {
+    let slosh = Slosh.new()
+    for i in 0..60u64 {
+        let draw = std.rand.splitmix_word(seed, i)
+        let row_mask = ((draw % 15 + 1) << (draw / 16 % 21)).to_u32()
+        slosh.begin(row_mask, (draw / 1024 % 10).to_f32())
+        assert solid_strip_count(slosh) == ROWS
+        assert slosh.strip_count <= STRIP_CAPACITY
+        wait_slosh_ms(mut slosh, (draw / 4096 % 300).to_u32())
+    }
+    wait_slosh_ms(mut slosh, 1000)
+    assert_on_the_grid(slosh)
+}
+
+test "locking another piece hurries the drain" {
+    let slosh = Slosh.new()
+    slosh.begin(BOTTOM_ROW, 5.0)
+    wait_slosh_ms(mut slosh, 100)
+    slosh.hurry()
+    wait_slosh_ms(mut slosh, 200)
+    assert_on_the_grid(slosh)
+}
+
+// ---- the liquid ----
+
+test "the liquid starts level, rocks, and keeps its volume" {
+    let slosh = Slosh.new()
+    slosh.begin(BOTTOM_ROW, 8.5)
+    for height in slosh.pools[0].surface { assert height == 0.0 }
+    let highest_on_left = 0.0f32
+    let highest_on_right = 0.0f32
+    for _ in 0..100u32 {
+        slosh.advance()
+        let surface = slosh.pools[0].surface
+        let total = 0.0f32
+        for height in surface { total += height }
+        assert is_close(total, 0.0, 0.01)
+        highest_on_left = std.f32.max(highest_on_left, surface[0])
+        highest_on_right = std.f32.max(highest_on_right, surface[47])
+    }
+    // It landed on the right, so it runs up the left wall first and then comes back.
+    assert highest_on_left > 0.25 && highest_on_right > 0.25
+    assert highest_on_left > highest_on_right
+}
+
+test "liquid runs away from the side the piece landed on" {
+    let landed_left = Slosh.new()
+    landed_left.begin(BOTTOM_ROW, 1.5)
+    wait_slosh_ms(mut landed_left, 60)
+    assert landed_left.pools[0].surface[47] > landed_left.pools[0].surface[0]
+    let landed_right = Slosh.new()
+    landed_right.begin(BOTTOM_ROW, 8.5)
+    wait_slosh_ms(mut landed_right, 60)
+    assert landed_right.pools[0].surface[0] > landed_right.pools[0].surface[47]
+}
+
+test "the liquid drains ahead of the stack, leaving room to see it move" {
+    let slosh = Slosh.new()
+    slosh.begin(BOTTOM_ROW, 5.0)
+    assert slosh.pools[0].level() == 1.0 && slosh.pools[0].strip_height() == 1.0
+    wait_slosh_ms(mut slosh, 300)
+    assert slosh.pools[0].level() + 0.2 < slosh.pools[0].strip_height()
+    wait_slosh_ms(mut slosh, 180)
+    assert slosh.pools[0].level() == 0.0
+}
+
+// ---- what the renderer gets ----
+
+test "rows apart are drawn as two bodies of liquid, rows together as one" {
+    let game = game_with(KIND_O)
+    let goo = Goo.new(game, false)
+    let scene = blank_scene()
+    goo.slosh.begin(FOURTH_ROW_UP | BOTTOM_ROW, 5.0)
+    scene.strip_edges = goo.slosh.strip_edges()
+    draw_liquid(goo.slosh, mut scene)
+    assert scene.liquid_level[0] == 1.0 && scene.liquid_level[1] == 1.0 && scene.liquid_level[2] == 0.0
+    assert scene.liquid_top[0] == 16.0 && scene.liquid_bottom[0] == 17.0
+    assert scene.liquid_top[1] == 19.0 && scene.liquid_bottom[1] == 20.0
+
+    let together = Slosh.new()
+    together.begin(BOTTOM_ROW | (BOTTOM_ROW >> 1), 5.0)
+    scene.strip_edges = together.strip_edges()
+    draw_liquid(together, mut scene)
+    assert scene.liquid_level[0] == 2.0 && scene.liquid_level[1] == 0.0
+    assert scene.liquid_top[0] == 18.0 && scene.liquid_bottom[0] == 20.0
+}
+
+test "the strip lookup agrees with the edges, even mid-drain" {
+    let slosh = Slosh.new()
+    slosh.begin(FOURTH_ROW_UP | BOTTOM_ROW, 5.0)
+    wait_slosh_ms(mut slosh, 330)
+    let edges = slosh.strip_edges()
+    let strip_lookup = [0u8; 384]
+    fill_strip_lookup(edges, slosh.strip_count, mut strip_lookup)
+    for i in 0..STRIP_LOOKUP_LENGTH {
+        let height = (i.to_f32() + 0.5) / 16.0 - 4.0
+        let strip = strip_lookup[i].to_u64()
+        assert edges[strip] <= height && height < edges[strip + 1]
+    }
+}
+
+test "the drawn stack skips draining strips" {
+    let game = game_with(KIND_I)
+    draw_floor(mut game, [".#########", "##........", "#........."])
+    let goo = Goo.new(game, false)
+    game.falling = Piece { kind: KIND_I, rotation: 1, row: ROWS - 8, column: -2 }
+    goo.last_falling = game.falling
+    advance_both(mut game, mut goo, 0, BUTTON_HARD_DROP)
+    assert game.cleared_row_total == 1
+    let scene = blank_scene()
+    let stack_texels = [0u8; 1280]
+    let strip_lookup = [0u8; 384]
+    draw_scene(game, goo, mut scene, mut stack_texels, mut strip_lookup)
+    // 24 rows and one draining strip, which is third from the bottom.
+    assert scene.strip_count == 25.0
+    assert stack_texels[(24 * 10) * 4] == KIND_J && stack_texels[(24 * 10 + 1) * 4] == EMPTY
+    assert stack_texels[(23 * 10) * 4] == KIND_J && stack_texels[(23 * 10 + 1) * 4] == KIND_J
+    assert stack_texels[(22 * 10) * 4] == EMPTY && stack_texels[(22 * 10 + 1) * 4] == EMPTY
+    assert stack_texels[(21 * 10) * 4] == KIND_I
+}

@@ -1,0 +1,216 @@
+/// Cleared rows turn to liquid, rock from side to side and drain away.
+///
+/// The rules remove rows at once. The drawing keeps them for a moment as extra
+/// strips: a pile of horizontal slices, one for each board row plus one for
+/// each row still draining. A draining strip gets thinner until it is gone, and
+/// everything above rides down on it.
+namespace bloodtris
+
+pub const POOL_CAPACITY: u64 = 2
+pub const WAVE_COLUMNS: u64 = 48
+/// Separate bodies of liquid that can be drawn at once: two clears of two runs each.
+pub const LIQUID_CAPACITY: u64 = 4
+
+const POOL_FILLS_UNTIL_MS: f32 = 50.0
+const POOL_EMPTY_MS: f32 = 470.0
+const STACK_FALLS_FROM_MS: f32 = 170.0
+const STACK_LANDS_MS: f32 = 480.0
+const STACK_RESTS_MS: f32 = 660.0
+const BOUNCE_HEIGHT: f32 = 0.11
+const BOUNCE_FADE_MS: f32 = 70.0
+const BOUNCES: f32 = 2.0
+/// A piece that locks on a draining stack hurries it along.
+const HURRY_SPEEDUP: f32 = 3.0
+
+/// Cells per second. Sets how fast the liquid rocks from wall to wall.
+const WAVE_SPEED: f32 = 58.0
+const WAVE_SUBSTEPS: u32 = 2
+const WAVE_DAMPING_PER_SECOND: f32 = 2.2
+const ROCKING_KICK: f32 = 8.5
+const SPLASH_KICK: f32 = 9.0
+const SPLASH_WIDTH: f32 = 1.3
+const LARGEST_WAVE: f32 = 0.75
+
+/// The liquid from one clear, which may lie in more than one run of rows.
+@repr(C)
+pub struct Pool {
+    pub active: bool,
+    pub hurried: bool,
+    pub age_ms: f32,
+    /// Surface above or below its level, in cells, from the left wall to the right.
+    pub surface: [f32; 48],
+    pub surface_velocity: [f32; 48],
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Strip { pub draining: bool, pub pool: u8 }
+
+@repr(C)
+pub struct Slosh {
+    pub pools: [Pool; 2],
+    /// From the top of the pile to the floor.
+    pub strips: [Strip; 32],
+    pub strip_count: u64,
+}
+
+const SOLID_STRIP: Strip = Strip { draining: false, pool: 0 }
+
+fn level_pool(active: bool) -> Pool {
+    Pool { active, hurried: false, age_ms: 0.0, surface: [0.0; 48], surface_velocity: [0.0; 48] }
+}
+
+pub fn Slosh.new() -> Slosh {
+    Slosh {
+        pools: [level_pool(false), level_pool(false)], strips: [SOLID_STRIP; 32],
+        strip_count: ROWS.to_u64(),
+    }
+}
+
+// ---- starting a clear ----
+
+/// Remove what is left of a pool, and close the pile up over it.
+fn drain_at_once(mut slosh: Slosh, pool: u64) {
+    slosh.pools[pool].active = false
+    let kept: u64 = 0
+    for i in 0..slosh.strip_count {
+        let strip = slosh.strips[i]
+        if strip.draining && strip.pool.to_u64() == pool { continue }
+        slosh.strips[kept] = strip
+        kept += 1
+    }
+    slosh.strip_count = kept
+}
+
+fn wave_column_position(column: u64) -> f32 {
+    (column.to_f32() + 0.5) * COLUMNS.to_f32() / WAVE_COLUMNS.to_f32()
+}
+
+/// Push the liquid away from where the piece came down, toward the far wall.
+/// It starts level, so the first frame looks just like the row did.
+fn push_liquid(mut pool: Pool, landing_column: f32) {
+    let direction: f32 = if landing_column < COLUMNS.to_f32() * 0.5 { -1.0 } else { 1.0 }
+    let total = 0.0f32
+    for column in 0..WAVE_COLUMNS {
+        let position = wave_column_position(column)
+        let across = position / COLUMNS.to_f32()
+        let from_landing = (position - landing_column) / SPLASH_WIDTH
+        let push = direction * ROCKING_KICK * std.f32.cos(across * TWO_PI * 0.5)
+            - SPLASH_KICK * std.f32.exp(-from_landing * from_landing)
+        pool.surface_velocity[column] = push
+        total += push
+    }
+    // Whatever goes down must come up elsewhere: the liquid keeps its volume.
+    for column in 0..WAVE_COLUMNS { pool.surface_velocity[column] -= total / WAVE_COLUMNS.to_f32() }
+}
+
+/// Turn the rows in `row_mask` to liquid. Rows are numbered as before the clear.
+pub fn Slosh.begin(mut slosh: Slosh, row_mask: u32, landing_column: f32) {
+    let slot: u64 = if !slosh.pools[0].active { 0 }
+        else if !slosh.pools[1].active { 1 }
+        else if slosh.pools[0].age_ms > slosh.pools[1].age_ms { 0 }
+        else { 1 }
+    if slosh.pools[slot].active { drain_at_once(mut slosh, slot) }
+    slosh.pools[slot] = level_pool(true)
+    push_liquid(mut slosh.pools[slot], landing_column)
+
+    let row: i32 = 0
+    for i in 0..slosh.strip_count {
+        if slosh.strips[i].draining { continue }
+        if row_mask & row_bit(row) != 0 { slosh.strips[i] = Strip { draining: true, pool: slot.to_u8() } }
+        row += 1
+    }
+    // As many empty rows arrive at the top as were cleared.
+    let added = count_rows(row_mask).to_u64()
+    for distance_from_end in 0..slosh.strip_count {
+        let i = slosh.strip_count - 1 - distance_from_end
+        slosh.strips[i + added] = slosh.strips[i]
+    }
+    for i in 0..added { slosh.strips[i] = SOLID_STRIP }
+    slosh.strip_count += added
+}
+
+pub fn Slosh.hurry(mut slosh: Slosh) {
+    for pool in mut slosh.pools { pool.hurried = true }
+}
+
+// ---- time ----
+
+/// One step of a wave between two walls. The total never changes.
+fn advance_surface(mut pool: Pool) {
+    let seconds = STEP_SECONDS / WAVE_SUBSTEPS.to_f32()
+    let column_width = COLUMNS.to_f32() / WAVE_COLUMNS.to_f32()
+    let stiffness = (WAVE_SPEED / column_width) * (WAVE_SPEED / column_width)
+    let last = WAVE_COLUMNS - 1
+    for _ in 0..WAVE_SUBSTEPS {
+        let before = pool.surface
+        for column in 0..WAVE_COLUMNS {
+            let left = before[if column == 0 { 0 } else { column - 1 }]
+            let right = before[if column == last { last } else { column + 1 }]
+            let pull = (left + right - 2.0 * before[column]) * stiffness
+            let velocity = pool.surface_velocity[column]
+            velocity += (pull - velocity * WAVE_DAMPING_PER_SECOND) * seconds
+            pool.surface_velocity[column] = velocity
+            pool.surface[column] += velocity * seconds
+        }
+    }
+}
+
+pub fn Slosh.advance(mut slosh: Slosh) {
+    for i in 0..POOL_CAPACITY {
+        if !slosh.pools[i].active { continue }
+        let speedup: f32 = if slosh.pools[i].hurried { HURRY_SPEEDUP } else { 1.0 }
+        slosh.pools[i].age_ms += STEP_MS.to_f32() * speedup
+        if slosh.pools[i].age_ms >= STACK_RESTS_MS {
+            drain_at_once(mut slosh, i)
+        } else {
+            advance_surface(mut slosh.pools[i])
+        }
+    }
+}
+
+// ---- what it looks like ----
+
+/// How full the pool still is, from 1 to 0.
+pub fn Pool.level(pool: Pool) -> f32 { 1.0f32 - smooth_rise(POOL_FILLS_UNTIL_MS, POOL_EMPTY_MS, pool.age_ms) }
+
+/// How thick its strips are: held up at first, then dropping, then a small bounce.
+pub fn Pool.strip_height(pool: Pool) -> f32 {
+    if pool.age_ms < STACK_LANDS_MS {
+        let falling = std.f32.clamp(
+            (pool.age_ms - STACK_FALLS_FROM_MS) / (STACK_LANDS_MS - STACK_FALLS_FROM_MS), 0.0, 1.0,
+        )
+        return 1.0f32 - falling * falling
+    }
+    let since_landing = pool.age_ms - STACK_LANDS_MS
+    let bounce = std.f32.sin(since_landing / (STACK_RESTS_MS - STACK_LANDS_MS) * TWO_PI * 0.5 * BOUNCES)
+    BOUNCE_HEIGHT * std.f32.abs(bounce) * std.f32.exp(-since_landing / BOUNCE_FADE_MS)
+}
+
+fn Slosh.height_of(slosh: Slosh, strip: Strip) -> f32 {
+    if strip.draining { slosh.pools[strip.pool.to_u64()].strip_height() } else { 1.0 }
+}
+
+/// Top edge of every strip, then the floor. The visible board runs from 0 to 20.
+pub fn Slosh.strip_edges(slosh: Slosh) -> [f32; 33] {
+    let edges = [VISIBLE_ROWS.to_f32(); 33]
+    let edge = VISIBLE_ROWS.to_f32()
+    for distance_from_floor in 0..slosh.strip_count {
+        let i = slosh.strip_count - 1 - distance_from_floor
+        edge -= slosh.height_of(slosh.strips[i])
+        edges[i] = edge
+    }
+    edges
+}
+
+/// How far below its drawn place a board row belongs.
+pub fn Slosh.row_lift(slosh: Slosh, wanted_row: i32) -> f32 {
+    let edges = slosh.strip_edges()
+    let row: i32 = 0
+    for i in 0..slosh.strip_count {
+        if slosh.strips[i].draining { continue }
+        if row == wanted_row { return (row - HIDDEN_ROWS).to_f32() - edges[i] }
+        row += 1
+    }
+    0.0
+}

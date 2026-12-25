@@ -17,7 +17,7 @@ pub const PREVIEW_COUNT: u64 = 5
 pub const BYTES_PER_TEXEL: u64 = 4
 
 @repr(C)
-@derive(Copy)
+@derive(Copy, Default)
 pub struct Point { pub x: f32, pub y: f32 }
 
 @repr(C)
@@ -56,6 +56,17 @@ pub struct Scene {
     pub strip_count: f32,
     /// Top edge of each strip, then the bottom edge of the last one.
     pub strip_edges: [f32; 33],
+    /// Bodies of liquid: the space each lies in, how full it is, and whose surface it has.
+    pub liquid_top: [f32; 4],
+    pub liquid_bottom: [f32; 4],
+    pub liquid_level: [f32; 4],
+    pub liquid_pool: [f32; 4],
+    pub pool_surface: [f32; 96],
+    /// The white starburst of a four-row clear.
+    pub star_centre: Point,
+    pub star_brightness: f32,
+    /// How many rows deep in blood the board is, after the game ends.
+    pub flood_level: f32,
 }
 
 fn cell_centre(cell: Cell) -> Point {
@@ -108,7 +119,8 @@ fn draw_falling_piece(game: Game, goo: Goo, mut scene: Scene) {
     let centre = turning_centre(game.falling)
     scene.falling_visible = visible
     scene.ghost_visible = if landing.row == game.falling.row { 0.0 } else { visible }
-    scene.ghost_cells = cells_around(landing, Point { x: 0.0, y: 0.0 })
+    // The ghost rides down with a stack that is still settling.
+    scene.ghost_cells = cells_around(landing, Point { x: 0.0, y: goo.slosh.row_lift(lowest_row(landing)) })
 
     scene.falling_centre = Point {
         x: centre.x + goo.glide_across.position, y: centre.y + goo.glide_down.position,
@@ -123,14 +135,19 @@ fn draw_falling_piece(game: Game, goo: Goo, mut scene: Scene) {
     scene.falling_jiggle = goo.jiggle
 }
 
+fn lowest_row(piece: Piece) -> i32 {
+    let lowest: i32 = 0
+    for cell in piece_cells(piece) { lowest = std.num.max(lowest, cell.row) }
+    lowest
+}
+
 fn draw_impacts(goo: Goo, mut scene: Scene) {
-    let origin = Point { x: 0.0, y: 0.0 }
     scene.board_dip = goo.dip.position
     for i in 0..MERGE_CAPACITY {
         let merge = goo.merges[i]
         scene.merge_active[i] = if merge.active { 1.0 } else { 0.0 }
         if !merge.active { continue }
-        let cells = cells_around(merge.piece, origin)
+        let cells = cells_around(merge.piece, Point { x: 0.0, y: goo.slosh.row_lift(lowest_row(merge.piece)) })
         for cell in 0..CELLS_PER_PIECE {
             scene.merge_cells[i * CELLS_PER_PIECE + cell] = cells[cell]
             scene.merge_contact_faces[i * CELLS_PER_PIECE + cell] = merge.contact_faces[cell].to_f32()
@@ -184,20 +201,68 @@ fn draw_previews(game: Game, mut scene: Scene) {
 /// One texel for each cell of each strip. Red holds the kind, green the wetness,
 /// and blue is 1 + the number of the merge a cell is still part of, or 0.
 fn draw_stack(game: Game, goo: Goo, mut scene: Scene, mut stack_texels: [u8], mut strip_lookup: [u8]) {
-    scene.strip_count = ROWS.to_f32()
-    for row in 0..=ROWS { scene.strip_edges[row.to_u64()] = (row - HIDDEN_ROWS).to_f32() }
-    for i in 0..CELL_COUNT {
-        stack_texels[i * BYTES_PER_TEXEL] = game.cells[i]
-        stack_texels[i * BYTES_PER_TEXEL + 1] = (goo.wetness[i] * 255.0).to_u8()
-        stack_texels[i * BYTES_PER_TEXEL + 2] = 0
-    }
+    scene.strip_count = goo.slosh.strip_count.to_f32()
+    scene.strip_edges = goo.slosh.strip_edges()
+    let merge_number = [0u8; 240]
     for i in 0..MERGE_CAPACITY {
         if !goo.merges[i].active { continue }
         for cell in piece_cells(goo.merges[i].piece) {
-            stack_texels[cell_index(cell.row, cell.column) * BYTES_PER_TEXEL + 2] = i.to_u8() + 1
+            merge_number[cell_index(cell.row, cell.column)] = i.to_u8() + 1
         }
     }
-    for i in 0..STRIP_LOOKUP_LENGTH { strip_lookup[i] = (i / STRIP_LOOKUP_PER_CELL).to_u8() }
+    let row: i32 = 0
+    for strip in 0..goo.slosh.strip_count {
+        let draining = goo.slosh.strips[strip].draining
+        for column in 0..COLUMNS.to_u64() {
+            let texel = (strip * COLUMNS.to_u64() + column) * BYTES_PER_TEXEL
+            let cell = cell_index(row, 0) + column
+            stack_texels[texel] = if draining { EMPTY } else { game.cells[cell] }
+            stack_texels[texel + 1] = if draining { 0 } else { (goo.wetness[cell] * 255.0).to_u8() }
+            stack_texels[texel + 2] = if draining { 0 } else { merge_number[cell] }
+        }
+        // Past the last solid strip there is nothing more to read.
+        if !draining && row < ROWS - 1 { row += 1 }
+    }
+    fill_strip_lookup(scene.strip_edges, goo.slosh.strip_count, mut strip_lookup)
+    draw_liquid(goo.slosh, mut scene)
+}
+
+/// Which strip lies at each height, from the top hidden row to the floor.
+fn fill_strip_lookup(strip_edges: [f32; 33], strip_count: u64, mut strip_lookup: [u8]) {
+    let strip: u64 = 0
+    for i in 0..STRIP_LOOKUP_LENGTH {
+        let height = (i.to_f32() + 0.5) / STRIP_LOOKUP_PER_CELL.to_f32() - HIDDEN_ROWS.to_f32()
+        while strip + 1 < strip_count && strip_edges[strip + 1] <= height { strip += 1 }
+        strip_lookup[i] = strip.to_u8()
+    }
+}
+
+/// Neighboring strips of the same pool are one body of liquid.
+fn draw_liquid(slosh: Slosh, mut scene: Scene) {
+    scene.liquid_level = [0.0; 4]
+    let liquid: u64 = 0
+    let strip: u64 = 0
+    while strip < slosh.strip_count && liquid < LIQUID_CAPACITY {
+        let first = slosh.strips[strip]
+        let first_strip = strip
+        strip += 1
+        if !first.draining { continue }
+        while strip < slosh.strip_count && slosh.strips[strip].draining && slosh.strips[strip].pool == first.pool {
+            strip += 1
+        }
+        let run_length = (strip - first_strip).to_f32()
+        scene.liquid_top[liquid] = scene.strip_edges[first_strip]
+        scene.liquid_bottom[liquid] = scene.strip_edges[strip]
+        scene.liquid_level[liquid] = run_length * slosh.pools[first.pool.to_u64()].level()
+        scene.liquid_pool[liquid] = first.pool.to_f32()
+        liquid += 1
+    }
+    for pool in 0..POOL_CAPACITY {
+        for column in 0..WAVE_COLUMNS {
+            scene.pool_surface[pool * WAVE_COLUMNS + column] =
+                std.f32.clamp(slosh.pools[pool].surface[column], -LARGEST_WAVE, LARGEST_WAVE)
+        }
+    }
 }
 
 pub fn draw_scene(

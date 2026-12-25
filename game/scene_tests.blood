@@ -1,0 +1,82 @@
+namespace bloodtris
+
+/// A scene with every number at zero, for tests to draw into.
+fn blank_scene() -> Scene {
+    let origin = Point { x: 0.0, y: 0.0 }
+    Scene {
+        goo_seconds: 0.0, board_dip: 0.0, falling_centre: origin, falling_cells: [origin; 4],
+        falling_feet: origin, falling_height: 0.0, falling_lean: 0.0, falling_stretch: 0.0,
+        falling_twist: 0.0, falling_jiggle: 0.0, falling_visible: 0.0, merge_active: [0.0; 2],
+        merge_cells: [origin; 8], merge_feet: [origin; 2], merge_stretch: [0.0; 2],
+        merge_neck_width: [0.0; 2], merge_settled: [0.0; 2], merge_contact_faces: [0.0; 8],
+        ring_centre: [origin; 3], ring_radius: [0.0; 3], ring_brightness: [0.0; 3],
+        streak_column: [0.0; 4], streak_top: [0.0; 4], streak_bottom: [0.0; 4], streak_brightness: 0.0,
+        ghost_visible: 0.0, ghost_cells: [origin; 4], preview_kinds: [0.0; 5],
+        preview_cells: [origin; 20], strip_count: 0.0, strip_edges: [0.0; 33], liquid_top: [0.0; 4],
+        liquid_bottom: [0.0; 4], liquid_level: [0.0; 4], liquid_pool: [0.0; 4], pool_surface: [0.0; 96],
+        star_centre: origin, star_brightness: 0.0, flood_level: 0.0,
+    }
+}
+
+fn is_at(point: Point, x: f32, y: f32) -> bool { point.x == x && point.y == y }
+
+test "a resting piece is drawn exactly on its cells" {
+    let game = game_with(KIND_L)
+    let goo = Goo.new(game, false)
+    let scene = blank_scene()
+    draw_falling_piece(game, goo, mut scene)
+    let cells = piece_cells(game.falling)
+    for i in 0..CELLS_PER_PIECE {
+        let x = scene.falling_centre.x + scene.falling_cells[i].x
+        let y = scene.falling_centre.y + scene.falling_cells[i].y
+        assert x == cells[i].column.to_f32() + 0.5
+        assert y == (cells[i].row - HIDDEN_ROWS).to_f32() + 0.5
+    }
+    // Its feet are the middle of its bottom edge.
+    assert is_at(scene.falling_feet, 0.0, 0.5) && scene.falling_height == 2.0
+}
+
+test "the ghost hides once the piece is on the floor" {
+    let game = game_with(KIND_O)
+    let goo = Goo.new(game, false)
+    let scene = blank_scene()
+    draw_falling_piece(game, goo, mut scene)
+    assert scene.ghost_visible == 1.0
+    assert is_at(scene.ghost_cells[0], 3.5, 18.5)
+    game.falling = game.landing_piece()
+    draw_falling_piece(game, goo, mut scene)
+    assert scene.ghost_visible == 0.0
+}
+
+test "the ghost rides down with a draining stack" {
+    let game = game_with(KIND_O)
+    let goo = Goo.new(game, false)
+    let scene = blank_scene()
+    goo.slosh.begin(BOTTOM_ROW, 5.0)
+    draw_falling_piece(game, goo, mut scene)
+    assert is_at(scene.ghost_cells[0], 3.5, 17.5)
+    wait_slosh_ms(mut goo.slosh, 1000)
+    draw_falling_piece(game, goo, mut scene)
+    assert is_at(scene.ghost_cells[0], 3.5, 18.5)
+}
+
+test "previews are centred, and an empty hold draws nothing" {
+    let game = Game.new(1)
+    game.queue[0] = KIND_I
+    let scene = blank_scene()
+    draw_previews(game, mut scene)
+    assert scene.preview_kinds[0] == 0.0 && scene.preview_kinds[1] == KIND_I.to_f32()
+    assert is_at(scene.preview_cells[4], -1.5, 0.0) && is_at(scene.preview_cells[7], 1.5, 0.0)
+}
+
+test "a streak ends on top of the dropped piece in each column" {
+    let scene = blank_scene()
+    let landed = Piece { kind: KIND_T, rotation: 0, row: ROWS - 2, column: 0 }
+    draw_streaks(Streaks { active: true, piece: landed, distance: 10, age_ms: 0.0 }, mut scene)
+    for i in 0..CELLS_PER_PIECE {
+        let expected_bottom: f32 = if scene.streak_column[i] == 1.5 { 18.0 } else { 19.0 }
+        assert scene.streak_bottom[i] == expected_bottom
+        assert scene.streak_top[i] == expected_bottom - 10.0
+    }
+    assert scene.streak_brightness == 1.0
+}

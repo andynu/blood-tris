@@ -10,8 +10,8 @@
 // `shade` in site/Beat.blood, both in https://github.com/anomalyco/blood
 // (MIT License, Copyright (c) 2026 Anomaly). See THIRD-PARTY-LICENSE-blood.txt.
 import {
-  COLUMNS, HIDDEN_ROWS, MERGE_CAPACITY, PREVIEW_COUNT, RING_CAPACITY, ROWS, SCENE_FIELDS, STRIP_LOOKUP_LENGTH,
-  VISIBLE_ROWS,
+  COLUMNS, HIDDEN_ROWS, LIQUID_CAPACITY, MERGE_CAPACITY, PREVIEW_COUNT, RING_CAPACITY, ROWS, SCENE_FIELDS,
+  STRIP_LOOKUP_LENGTH, VISIBLE_ROWS, WAVE_COLUMNS,
 } from "./engine.ts"
 import { BOARD_LEFT, BOARD_TOP, STAGE_COLUMNS, STAGE_ROWS, TEXT_AREAS } from "./layout.ts"
 
@@ -392,6 +392,53 @@ vec4 stack_ink(vec2 drawn_point) {
 }
 `
 
+const LIQUID = `
+const float LIQUID_BEVEL = .42;
+/** Below this depth the last film of liquid is gone. */
+const float THINNEST_LIQUID = .03;
+
+/** Height of a pool's surface above its level, between the two walls. */
+float surface_at(float x, int pool) {
+  float column = clamp(x / BOARD_SIZE.x * ${WAVE_COLUMNS}. - .5, 0., ${WAVE_COLUMNS - 1}.);
+  int left = int(floor(column));
+  int right = min(left + 1, ${WAVE_COLUMNS - 1});
+  int first = pool * ${WAVE_COLUMNS};
+  return mix(pool_surface[first + left], pool_surface[first + right], fract(column));
+}
+
+float liquid_distance(vec2 point, int liquid) {
+  float level = liquid_level[liquid];
+  // A shallow pool has little left to rock with.
+  float depth = level + surface_at(point.x, int(liquid_pool[liquid])) * smoothstep(0., .9, level);
+  if (depth < THINNEST_LIQUID) return 1e3;
+  vec2 half_size = vec2(BOARD_SIZE.x * .5 - CELL_INSET, depth * .5);
+  vec2 centre = vec2(BOARD_SIZE.x * .5, liquid_bottom[liquid] - depth * .5);
+  return rounded_box_distance(point - centre, half_size, min(CELL_CORNER_RADIUS, depth * .5));
+}
+
+/** Slow light moving through the liquid, so its flat parts are not dull. */
+float liquid_height(vec2 point, int liquid) {
+  float edge_distance = liquid_distance(point, liquid);
+  float swell = sin(point.x * 3.7 + goo_seconds * 9.) * sin(point.y * 4.3 + point.x * 1.3 - goo_seconds * 7.);
+  return cushion_height(edge_distance, LIQUID_BEVEL) + swell * .05 * smoothstep(0., -.25, edge_distance);
+}
+
+vec4 liquid_ink(vec2 point) {
+  for (int liquid = 0; liquid < ${LIQUID_CAPACITY}; liquid++) {
+    if (liquid_level[liquid] <= 0. || point.y > liquid_bottom[liquid]) continue;
+    if (point.y < liquid_top[liquid] - 1. || liquid_distance(point, liquid) > 0.) continue;
+    float spacing = 1. / dots_per_cell;
+    return wet_light(normal_from_heights(
+      liquid_height(point, liquid),
+      liquid_height(point + vec2(spacing, 0.), liquid),
+      liquid_height(point + vec2(0., spacing), liquid),
+      spacing
+    ));
+  }
+  return NO_INK;
+}
+`
+
 const PIECES = `
 vec2 to_resting_piece(vec2 from_centre) {
   float turned = -falling_twist;
@@ -540,7 +587,7 @@ uniform usampler2D stack_texture;
 uniform usampler2D strip_lookup;
 
 out vec4 ink;
-${TOOLS}${LIGHT}${BODIES}${STACK}${PIECES}${BACKDROP}
+${TOOLS}${LIGHT}${BODIES}${STACK}${LIQUID}${PIECES}${BACKDROP}
 vec4 lay_over(vec4 above, vec4 below) { return above.a > .02 ? above : below; }
 vec4 larger_dot(vec4 first, vec4 second) { return first.a > second.a ? first : second; }
 
@@ -557,6 +604,7 @@ void main() {
   printed = lay_over(ghost_ink(dipped_point), printed);
   printed = larger_dot(streak_ink(point, dot_index), printed);
   printed = larger_dot(ring_ink(point), printed);
+  printed = lay_over(liquid_ink(dipped_point), printed);
   printed = lay_over(stack_ink(dipped_point), printed);
   printed = lay_over(falling_ink(point), printed);
 
