@@ -13,7 +13,7 @@ import {
   COLUMNS, HIDDEN_ROWS, LIQUID_CAPACITY, MERGE_CAPACITY, PREVIEW_COUNT, RING_CAPACITY, ROWS, SCENE_FIELDS,
   STRIP_LOOKUP_LENGTH, VISIBLE_ROWS, WAVE_COLUMNS,
 } from "./engine.ts"
-import { ANEMIA, LEECH, MELT, TUMOR } from "./powers.ts"
+import { ANEMIA, CLOT, LEECH, MELT, TUMOR } from "./powers.ts"
 import { BOARD_LEFT, BOARD_TOP, STAGE_COLUMNS, STAGE_ROWS, TEXT_AREAS } from "./layout.ts"
 
 const SCENE_UNIFORMS = SCENE_FIELDS.map(field => {
@@ -139,8 +139,8 @@ vec4 dry_ink(int kind, vec3 normal, vec2 within_cell) {
 const POWER_SYMBOLS = [
   // Transfusion: a cross.
   ["0011100", "0011100", "1111111", "1111111", "1111111", "0011100", "0011100"],
-  // Clot: an hourglass.
-  ["1111111", "0111110", "0011100", "0001000", "0010100", "0111110", "1111111"],
+  // Clot: blank here, because it has a finer picture of its own below.
+  ["0000000", "0000000", "0000000", "0000000", "0000000", "0000000", "0000000"],
   // Hemorrhage: a burst.
   ["1001001", "0101010", "0011100", "1111111", "0011100", "0101010", "1001001"],
   // Melt and leech: blank here, because they have finer pictures of their own below.
@@ -179,12 +179,27 @@ const DROP_PICTURE = [
   "..###..",
 ]
 
+/** The hourglass for clot, from the same sheet. g is its gray glass. */
+const HOURGLASS_PICTURE = [
+  "ggggggggg",
+  "g.......g",
+  ".g#....g.",
+  "..g###g..",
+  "...g.g...",
+  "...g#g...",
+  "...g.g...",
+  "..g..#g..",
+  ".g#####g.",
+  "g#######g",
+  "ggggggggg",
+]
+
 /**
  * A shader function that says what a picture has at a point: 0 is paper, 1 is
- * red and 2 is dark. `dotSize` is the width of one of its dots, in cells.
+ * red, 2 is dark and 3 is gray. `dotSize` is the width of one of its dots, in cells.
  */
 function pictureFunction(name: string, picture: string[], dotSize: number) {
-  const dots = picture.flatMap(row => [...row].map(dot => ".#o".indexOf(dot)))
+  const dots = picture.flatMap(row => [...row].map(dot => ".#og".indexOf(dot)))
   const table = `${name.toUpperCase()}_DOTS`
   return `
 const int ${table}[${dots.length}] = int[${dots.length}](${dots.join(", ")});
@@ -198,6 +213,7 @@ int ${name}_at(vec2 within_cell) {
 }
 const LEECH_DOT_SIZE = 0.054
 const DROP_DOT_SIZE = 0.07
+const HOURGLASS_DOT_SIZE = 0.07
 
 const POWER_MARKS = `
 const int POWER_SYMBOLS[${POWER_SYMBOLS.length}] = int[${POWER_SYMBOLS.length}](${POWER_SYMBOLS.join(", ")});
@@ -205,6 +221,7 @@ const float SYMBOL_DOT = .1;
 const vec4 SYMBOL_RED = vec4(.80, .04, .13, 1.);
 ${pictureFunction("leech_picture", LEECH_PICTURE, LEECH_DOT_SIZE)}
 ${pictureFunction("drop_picture", DROP_PICTURE, DROP_DOT_SIZE)}
+${pictureFunction("hourglass_picture", HOURGLASS_PICTURE, HOURGLASS_DOT_SIZE)}
 
 /** A pale, empty block with the blood running out of it. */
 vec4 mark_anemia(vec4 printed, vec2 within_cell) {
@@ -248,9 +265,13 @@ vec4 mark_power(vec4 printed, int power, vec2 within_cell) {
   if (inside && ((POWER_SYMBOLS[(power - 1) * 7 + symbol_dot.y] >> (6 - symbol_dot.x)) & 1) == 1) {
     return SYMBOL_RED;
   }
-  int picture = power == ${LEECH} ? leech_picture_at(within_cell) : power == ${MELT} ? drop_picture_at(within_cell) : 0;
+  int picture = 0;
+  if (power == ${CLOT}) picture = hourglass_picture_at(within_cell);
+  if (power == ${MELT}) picture = drop_picture_at(within_cell);
+  if (power == ${LEECH}) picture = leech_picture_at(within_cell);
   if (picture == 1) return SYMBOL_RED;
   if (picture == 2) return vec4(PAPER, .03);
+  if (picture == 3) return vec4(GRAY, 1.);
   return vec4(PAPER, .74 + .24 * sin(goo_seconds * 5.));
 }
 `
