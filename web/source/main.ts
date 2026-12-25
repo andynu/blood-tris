@@ -5,6 +5,7 @@ import { CLEAR_STYLES, type ClearStyle, type Engine, loadEngine, STEP_MS } from 
 import { type Command, listenToKeyboard } from "./keyboard.ts"
 import { fitCellSize, PREVIEW_STRENGTHS, USED_HOLD_STRENGTH } from "./layout.ts"
 import { createPanels, type Message } from "./panels.ts"
+import { createPowerList } from "./powers.ts"
 import { createPrinter } from "./printer.ts"
 import { createScoreboard } from "./scoreboard.ts"
 import { createSound } from "./sound.ts"
@@ -33,6 +34,7 @@ function runGame(engine: Engine, stage: HTMLElement, canvas: HTMLCanvasElement) 
   const panels = createPanels({ onSoundButton: toggleMuted })
   const stamps = createStamps(document.getElementById("stamps")!)
   const boost = createBoost(reducedMotion)
+  const powerList = createPowerList()
   const scoreboard = createScoreboard()
   let printer = createPrinter(canvas)
   const keyboard = listenToKeyboard(obey)
@@ -110,6 +112,7 @@ function runGame(engine: Engine, stage: HTMLElement, canvas: HTMLCanvasElement) 
     printer.print(engine.draw(), strengths, heat, reducedMotion.matches ? 0 : heat)
     panels.showStatus(status)
     boost.show(status, events)
+    powerList.show(status)
     panels.showMessage(currentMessage(status.phase))
   }
 

@@ -2,6 +2,7 @@
 //
 // Keys, while playing:
 //   1 2 3 4   set up that many rows, ready to clear by dropping the piece
+//   5 to 0    set up one row with a power in it: transfusion, clot, hemorrhage, melt, leech, heartbeat
 //   b         how rows clear: mixed, slosh or burst
 //   l         one level up
 //
@@ -19,6 +20,10 @@ import {
 
 const KIND_LETTERS = " IOTSZJL"
 const HIGHEST_DEBUG_LEVEL = 20
+/** Transfusion, clot, hemorrhage, melt, leech and heartbeat. */
+const KEYS_FOR_POWERS = ["5", "6", "7", "8", "9", "0"]
+/** Of an upright I turned clockwise. */
+const LOWEST_CELL = 3
 /** Full rows but for the last column. Something is left on top, to watch it fall. */
 const ROWS_TO_CLEAR = ["IZOOSSJJJ.", "IZZLLLTTT.", "LLIIIIOOT.", "LZZSSJOOT."]
 const ROWS_ABOVE = [".T........", "TTT..LLL..", "OO.SSL.ZZ."]
@@ -66,14 +71,22 @@ export function createDebugTools(engine: Engine, clock: Clock, settings: Setting
     setFalling("I", 1, 2, COLUMNS - 3)
   }
 
+  function setUpPower(power: number) {
+    setUpClear(1)
+    engine.debugSetPower(power, LOWEST_CELL)
+    clock.run(0, 0)
+  }
+
   function showNotice() {
-    notice.textContent = `debug. 1 to 4: set up a clear, then space. b: ${settings.clearStyle}. l: level up.`
+    notice.textContent = `debug. 1 to 4: rows, 5 to 0: powers, then space. b: ${settings.clearStyle}. l: level up.`
     notice.hidden = false
   }
 
   addEventListener("keydown", event => {
     if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) return
     if (/^[1-4]$/.test(event.key)) setUpClear(Number(event.key))
+    const power = KEYS_FOR_POWERS.indexOf(event.key) + 1
+    if (power > 0) setUpPower(power)
     if (event.key === "b") {
       settings.clearStyle = CLEAR_STYLES[(CLEAR_STYLES.indexOf(settings.clearStyle) + 1) % CLEAR_STYLES.length]
       engine.setClearStyle(settings.clearStyle)
@@ -88,6 +101,7 @@ export function createDebugTools(engine: Engine, clock: Clock, settings: Setting
     setBoard,
     setFalling,
     setUpClear,
+    setUpPower,
     freeze() {
       clock.frozen = true
     },

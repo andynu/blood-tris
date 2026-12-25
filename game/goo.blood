@@ -85,6 +85,10 @@ const RING_FADE_MS: f32 = 130.0
 const STREAK_FADE_MS: f32 = 85.0
 const SHORTEST_STREAK: i32 = 2
 
+/// Each step, how much of the leech comes out, and how much of the way it creeps.
+const LEECH_GROWTH: f32 = 0.02
+const LEECH_HASTE: f32 = 0.04
+
 const STAR_MS: f32 = 700.0
 const STAR_SWELL_MS: f32 = 45.0
 const STAR_FADE_MS: f32 = 150.0
@@ -96,6 +100,8 @@ const FLOOD_DEPTH: f32 = 20.6
 const DIP_HZ: f32 = 6.0
 const DIP_DAMPING: f32 = 0.30
 const DIP_KICK: f32 = 3.2
+/// The board jumps a little with every heartbeat.
+const BEAT_KICK: f32 = 1.3
 
 // ---- state ----
 
@@ -144,6 +150,12 @@ pub struct Goo {
     /// Rows waiting to be turned to spray, and where they burst from.
     pub burst_row_mask: u32,
     pub burst_centre: Point,
+    /// Single cells waiting to be splashed.
+    pub splash_cells: [Cell; 5],
+    pub splash_count: u64,
+    /// Where the leech sits, and how much of it has come out, from 0 to 1.
+    pub leech: Point,
+    pub leech_size: f32,
     pub star: Ring,
     pub age_ms: f32,
     pub last_falling: Piece,
@@ -176,6 +188,7 @@ pub fn Goo.new(game: Game, calm: bool) -> Goo {
     let no_ring = Ring { active: false, centre: Point { x: 0.0, y: 0.0 }, age_ms: 0.0, strength: 0.0 }
     Goo {
         calm, clear_style: .Mixed, burst_row_mask: 0, burst_centre: Point { x: 0.0, y: 0.0 }, star: no_ring,
+        splash_cells: [Cell.default(); 5], splash_count: 0, leech: Point { x: 5.0, y: 0.0 }, leech_size: 0.0,
         flood_ms: 0.0, age_ms: 0.0, last_falling: game.falling, glide_across: Spring.default(),
         glide_down: Spring.default(), lean: Spring.default(), stretch: Spring.default(),
         twist: Spring.default(), jiggle: 0.0, wetness: [0.0; 240], merges: [no_merge; 2],
@@ -329,6 +342,25 @@ fn middle_of_cells(piece: Piece) -> Point {
     Point { x: sum.x * 0.25, y: sum.y * 0.25 }
 }
 
+fn queue_splash(mut goo: Goo, cell: Cell) {
+    if goo.splash_count >= goo.splash_cells.len() { return }
+    goo.splash_cells[goo.splash_count] = cell
+    goo.splash_count += 1
+}
+
+/// The leech creeps to the top of whatever it is eating, and shrinks away when full.
+fn advance_leech(mut goo: Goo, game: Game) {
+    let hungry = game.powers.leech_left_ms > 0 && game.phase == .Playing
+    goo.leech_size = std.f32.clamp(goo.leech_size + (if hungry { LEECH_GROWTH } else { -LEECH_GROWTH }), 0.0, 1.0)
+    if !hungry { return }
+    let .Some(cell) = game.tallest_cell() else { return }
+    let top = cell_centre(cell)
+    let just_arrived = goo.leech_size <= LEECH_GROWTH
+    let haste: f32 = if just_arrived || goo.calm { 1.0 } else { LEECH_HASTE }
+    goo.leech.x += (top.x - goo.leech.x) * haste
+    goo.leech.y += (top.y - 0.5 - goo.leech.y) * haste
+}
+
 fn middle_of_rows(row_mask: u32) -> Point {
     let row_sum = 0.0f32
     for row in 0..ROWS {
@@ -339,7 +371,8 @@ fn middle_of_rows(row_mask: u32) -> Point {
 
 fn begin_burst(mut goo: Goo, row_mask: u32) {
     let middle = middle_of_rows(row_mask)
-    goo.burst_row_mask = row_mask
+    // A power can burst more rows in the same step as a clear.
+    goo.burst_row_mask |= row_mask
     // Low and toward the landing, so most of it flies up and across.
     goo.burst_centre = Point { x: (middle.x + goo.last_landing_column) * 0.5, y: middle.y + 1.5 }
     goo.slosh.begin_burst(row_mask)
@@ -373,6 +406,20 @@ fn react(mut goo: Goo, game: Game, event: Event, hard_dropped: bool) {
             goo.last_landing_column = middle.x
             goo.slosh.hurry()
         }
+        .Melted { piece, cells } => {
+            let middle = middle_of_cells(piece)
+            begin_ring(mut goo, middle, SOFT_LANDING_IMPACT)
+            goo.last_landing_column = middle.x
+            goo.slosh.hurry()
+            for cell in piece_cells(piece) { queue_splash(mut goo, cell) }
+            for cell in cells { goo.wetness[cell_index(cell.row, cell.column)] = 1.0 }
+        }
+        .Hemorrhaged { row_mask } => {
+            for merge in mut goo.merges { merge.active = false }
+            begin_burst(mut goo, row_mask)
+        }
+        .Leeched { cell } => queue_splash(mut goo, cell)
+        .Beat => { goo.dip.velocity += BEAT_KICK }
         .Cleared { row_mask, row_count, .. } => {
             // The rows under a merging piece are moving, so let it set at once.
             for merge in mut goo.merges { merge.active = false }
@@ -437,12 +484,14 @@ pub fn Goo.advance(mut goo: Goo, game: Game, first_new_event: u64) {
         if event is .HardDropped { .. } { hard_dropped = true }
         if event is .Locked { piece } { wet_cells(mut goo, piece) }
         if event is .Cleared { row_mask, .. } { drop_wetness(mut goo, row_mask) }
+        if event is .Hemorrhaged { row_mask } { drop_wetness(mut goo, row_mask) }
         if event is .Spawned { .. } { spawned = true }
         if !goo.calm { react(mut goo, game, event, hard_dropped) }
     }
     if spawned { greet_piece(mut goo, game.falling) } else { follow_piece(mut goo, game.falling) }
     advance_piece(mut goo)
     advance_impacts(mut goo)
+    advance_leech(mut goo, game)
     goo.slosh.advance()
 }
 

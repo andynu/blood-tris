@@ -5,6 +5,8 @@ namespace bloodtris
 /// A game with an empty board and one chosen piece falling. The queue is still real.
 fn game_with(kind: u8) -> Game {
     let game = Game.new(1)
+    // Powers are rare but random, so tests that want one ask for it.
+    game.powers = Powers { odds: 0, ..new_powers() }
     game.falling = Piece { kind, rotation: 0, row: HIDDEN_ROWS, column: 3 }
     game.deepest_row = HIDDEN_ROWS
     game.fall_progress = 0
@@ -105,7 +107,7 @@ test "a new piece is centred and already touching the visible board" {
     let game = Game.new(2)
     for kind in 1..=7u8 {
         game.cells = [EMPTY; 240]
-        spawn(mut game, kind)
+        spawn(mut game, kind, NO_POWER, 0)
         let lowest_row: i32 = 0
         let leftmost_column = COLUMNS
         for cell in piece_cells(game.falling) {
@@ -560,6 +562,7 @@ test "a paused game stands still" {
 
 test "random play keeps the rules" (seed: u64) {
     let game = Game.new(seed)
+    game.powers = Powers { odds: 0, ..new_powers() }
     let locked_piece_count: u32 = 0
     for step_index in 0..40000u64 {
         if game.phase != .Playing { break }

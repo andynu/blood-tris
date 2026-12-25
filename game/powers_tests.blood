@@ -1,0 +1,231 @@
+namespace bloodtris
+
+/// One row ready to clear, some rubble around it, and an upright I falling into the
+/// gap with a power in its lowest cell.
+fn game_ready_for(power: u8) -> Game {
+    let game = game_with(KIND_I)
+    draw_floor(mut game, ["###.......", ".#########", "##.#######", ".#########", "#.########"])
+    game.falling = Piece { kind: KIND_I, rotation: 1, row: 8, column: -2 }
+    game.cells[cell_index(ROWS - 5, 0)] = EMPTY
+    game.powers.falling = power
+    game.powers.falling_cell = 3
+    game
+}
+
+/// Clear one row with the power in it, straight away.
+fn set_off_by_clearing(mut game: Game) {
+    press(mut game, BUTTON_HARD_DROP)
+    assert game.cleared_row_total == 1
+}
+
+fn count_events(game: Game, wanted: Event) -> u32 {
+    let event_count: u32 = 0
+    for i in 0..game.event_count {
+        if game.events[i] == wanted { event_count += 1 }
+    }
+    event_count
+}
+
+// ---- dealing ----
+
+test "about one piece in forty carries a power, and every power turns up" {
+    let game = Game.new(3)
+    let counts: [u32; 7] = [0; 7]
+    for _ in 0..40000u32 {
+        let (power, cell) = deal_power(mut game)
+        assert cell < 4
+        counts[power.to_u64()] += 1
+    }
+    let carried = 40000 - counts[0]
+    assert carried > 850 && carried < 1150
+    for power in 2..=6u64 { assert counts[power] > 120 }
+    // A transfusion is about half as common as each of the others.
+    assert counts[1] > 50 && counts[1] < 140
+}
+
+test "a power stays in its cell through turning, landing and other clears" {
+    let game = game_with(KIND_T)
+    game.powers.falling = POWER_CLOT
+    game.powers.falling_cell = 0
+    press(mut game, BUTTON_ROTATE_CLOCKWISE)
+    let cell = piece_cells(game.landing_piece())[0]
+    press(mut game, BUTTON_HARD_DROP)
+    assert game.cell_powers[cell_index(cell.row, cell.column)] == POWER_CLOT
+    // Clear the floor row beneath it, unless it lies there itself.
+    remove_rows(mut game, if cell.row == ROWS - 1 { row_bit(ROWS - 4) } else { row_bit(ROWS - 1) })
+    let expected_row = if cell.row == ROWS - 1 { cell.row } else { cell.row + 1 }
+    assert game.cell_powers[cell_index(expected_row, cell.column)] == POWER_CLOT
+}
+
+test "hold keeps the power with its piece" {
+    let game = game_with(KIND_T)
+    game.powers.falling = POWER_LEECH
+    game.powers.falling_cell = 2
+    press(mut game, BUTTON_HOLD)
+    assert game.powers.held == POWER_LEECH && game.powers.falling == NO_POWER
+    press(mut game, BUTTON_HARD_DROP)
+    press(mut game, BUTTON_HOLD)
+    assert game.powers.falling == POWER_LEECH && game.powers.falling_cell == 2
+}
+
+test "a power does nothing until its own row clears" {
+    let game = game_ready_for(POWER_CLOT)
+    game.powers.falling_cell = 0
+    press(mut game, BUTTON_HARD_DROP)
+    assert game.cleared_row_total == 1
+    assert game.powers.clot_left_ms == 0
+}
+
+// ---- each power ----
+
+test "a transfusion makes the next five pieces lines, then the queue goes on" {
+    let game = game_ready_for(POWER_TRANSFUSION)
+    let expected_after = game.queue[0]
+    for position in 0..4u64 { assert game.next_kind(position) == game.queue[position] }
+    set_off_by_clearing(mut game)
+    // The first is already falling, and the preview shows the rest.
+    assert game.falling.kind == KIND_I && game.powers.line_pieces_left == 4
+    for position in 0..4u64 { assert game.next_kind(position) == KIND_I }
+    assert game.next_kind(4) == expected_after
+    for _ in 0..4u32 { assert take_from_queue(mut game) == KIND_I }
+    assert take_from_queue(mut game) == expected_after
+}
+
+test "a clot slows a fast game and stops the boost's clock, for ten seconds" {
+    let game = game_ready_for(POWER_CLOT)
+    game.level = 10
+    set_off_by_clearing(mut game)
+    game.cells = [EMPTY; 240]
+    let row_before = game.falling.row
+    let boost_before = game.boost_left_ms
+    assert boost_before > 0
+    wait_ms(mut game, 2000)
+    assert game.falling.row == row_before + 2
+    assert game.boost_left_ms == boost_before
+    for _ in 0..(CLOT_MS / STEP_MS) { run_powers(mut game) }
+    run_boost(mut game)
+    assert game.boost_left_ms < boost_before
+}
+
+test "a hemorrhage takes the bottom three rows, full or not" {
+    let game = game_ready_for(POWER_HEMORRHAGE)
+    set_off_by_clearing(mut game)
+    // Of the five rows of rubble one was cleared and three burst. The top one came down,
+    // with what is left of the I on it.
+    assert picture_of_row(game, ROWS - 1) == "###......."
+    assert game.stack_height() == 3
+    assert game.cleared_row_total == 1
+}
+
+test "a liquid piece fills the lowest holes, even buried ones" {
+    let game = game_with(KIND_O)
+    draw_floor(mut game, ["##########", "#.########", "########.#"])
+    game.cells[cell_index(ROWS - 3, 5)] = EMPTY
+    game.powers.falling_melts = true
+    press(mut game, BUTTON_HARD_DROP)
+    // Three holes finish three rows. The fourth drop lands on top and is all that is left.
+    assert game.cleared_row_total == 3
+    assert filled_cell_count(game) == 1
+    assert !game.powers.falling_melts
+}
+
+test "the melt goes to the next piece, and holding passes it on" {
+    let game = game_ready_for(POWER_MELT)
+    set_off_by_clearing(mut game)
+    assert game.powers.falling_melts && !game.powers.melt_next
+    press(mut game, BUTTON_HOLD)
+    assert game.powers.falling_melts && !game.powers.melt_next
+    press(mut game, BUTTON_HARD_DROP)
+    assert !game.powers.falling_melts
+}
+
+test "a leech eats eight cells from the tallest column, one a second" {
+    let game = game_with(KIND_O)
+    for row in 0..12i32 { game.cells[cell_index(ROWS - 1 - row, 7)] = KIND_J }
+    for row in 0..3i32 { game.cells[cell_index(ROWS - 1 - row, 2)] = KIND_J }
+    set_off(mut game, POWER_LEECH)
+    for _ in 0..(LEECH_BITE_MS / STEP_MS) { run_powers(mut game) }
+    assert game.stack_height() == 11
+    for _ in 0..(20000 / STEP_MS) { run_powers(mut game) }
+    assert game.stack_height() == 4 && filled_cell_count(game) == 7
+}
+
+test "a leech with nothing to eat is harmless" {
+    let game = game_with(KIND_O)
+    set_off(mut game, POWER_LEECH)
+    for _ in 0..(LEECH_MS / STEP_MS) { run_powers(mut game) }
+    assert filled_cell_count(game) == 0
+}
+
+test "the heart beats 25 times, and drops on the beat raise the boost" {
+    let game = game_with(KIND_O)
+    set_off(mut game, POWER_HEARTBEAT)
+    game.forget_events()
+    for _ in 0..(HEARTBEAT_MS / STEP_MS) { run_powers(mut game) }
+    assert count_events(game, .Beat) == 25
+    assert game.since_beat_ms().is_none()
+
+    set_off(mut game, POWER_HEARTBEAT)
+    game.boost_factor = 1
+    game.boost_left_ms = 0
+    // Just after a beat, then just before one, then between two.
+    for _ in 0..((BEAT_MS + 50) / STEP_MS) { run_powers(mut game) }
+    drop_on_beat(mut game)
+    assert game.boost_factor == 2 && game.boost_left_ms == BEAT_BOOST_MS
+    for _ in 0..(450 / STEP_MS) { run_powers(mut game) }
+    drop_on_beat(mut game)
+    assert game.boost_factor == 3
+    for _ in 0..(400 / STEP_MS) { run_powers(mut game) }
+    drop_on_beat(mut game)
+    assert game.boost_factor == 3
+}
+
+// ---- everything at once ----
+
+test "random play with powers everywhere stays sound" (seed: u64) {
+    let world = World { game: Game.new(seed), goo: Goo.new(Game.new(seed), false), spray: Spray.new() }
+    world.game.powers.odds = 2
+    let set_off_count: u32 = 0
+    for step_index in 0..12000u64 {
+        if world.game.phase != .Playing {
+            // Play on with an empty board, so that a clumsy game sees plenty of powers.
+            world.game.phase = .Playing
+            world.game.cells = [EMPTY; 240]
+            world.game.cell_powers = [NO_POWER; 240]
+        }
+        // Half-fill the board now and then, one gap a row, so that rows do clear.
+        if step_index % 400 == 0 {
+            for row in (ROWS - 6)..ROWS {
+                let gap = ((step_index / 400) % 10).to_i32()
+                for column in 0..COLUMNS {
+                    if column == gap {
+                        world.game.cells[cell_index(row, column)] = EMPTY
+                    } else if world.game.kind_at(row, column) == EMPTY {
+                        world.game.cells[cell_index(row, column)] = KIND_J
+                    }
+                }
+                let planted = (std.rand.splitmix_word(step_index, row.to_u64()) % 6 + 1).to_u8()
+                world.game.cell_powers[cell_index(row, (gap + 3) % COLUMNS)] = planted
+                world.game.cell_powers[cell_index(row, gap)] = NO_POWER
+            }
+            if !world.game.fits(world.game.falling) { world.game.cells = [EMPTY; 240] }
+        }
+        let choice = std.rand.splitmix_word(seed + 500, step_index)
+        let button: u32 = if choice % 9 == 0 { 1u32 << (choice / 9 % 7).to_u32() } else { 0 }
+        // Straight after filling, drop a line down the gap.
+        let line = Piece { kind: KIND_I, rotation: 1, row: 4, column: ((step_index / 400) % 10).to_i32() - 2 }
+        if step_index % 400 == 1 && world.game.fits(line) {
+            world.game.falling = line
+            button = BUTTON_HARD_DROP
+        }
+        world.advance((choice / 1000 % 8).to_u32(), button)
+        for i in 0..world.game.event_count {
+            if world.game.events[i] is .PowerStarted { .. } { set_off_count += 1 }
+        }
+        world.game.forget_events()
+        assert full_rows(world.game) == 0
+        assert world.spray.droplet_count <= DROPLET_CAPACITY
+        assert solid_strip_count(world.goo.slosh) == ROWS
+    }
+    assert set_off_count > 20
+}

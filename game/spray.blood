@@ -43,6 +43,8 @@ const FLOOR_FRICTION: f32 = 0.10
 const BURST_OUTWARD: f32 = 7.5
 const BURST_UPWARD: f32 = 6.5
 const BURST_JITTER: f32 = 3.4
+/// How hard a splash throws, next to a burst.
+const SPLASH_FORCE: f32 = 0.6
 
 /// Droplets sink through the floor when their time is up, so the pool drains.
 const SHORTEST_LIFE_MS: f32 = 750.0
@@ -112,31 +114,42 @@ fn make_room(mut spray: Spray, wanted: u64) {
 /// `centre`, which is on the visible board.
 pub fn Spray.burst(mut spray: Spray, row_mask: u32, centre: Point) {
     make_room(mut spray, count_rows(row_mask).to_u64() * COLUMNS.to_u64() * DROPLETS_PER_CELL)
-    let centre_x = (centre.x + BOARD_LEFT) * UNITS_PER_CELL
-    let centre_y = (centre.y + BOARD_TOP) * UNITS_PER_CELL
     for row in 0..ROWS {
         if row_mask & row_bit(row) == 0 { continue }
-        for column in 0..COLUMNS {
-            for i in 0..DROPLETS_PER_CELL {
-                let number = spray.droplet_count
-                let across = ((i % DROPLET_COLUMNS_PER_CELL).to_f32() + 0.5) / DROPLET_COLUMNS_PER_CELL.to_f32()
-                let down = ((i / DROPLET_COLUMNS_PER_CELL).to_f32() + 0.5) * DROPLET_COLUMNS_PER_CELL.to_f32()
-                    / DROPLETS_PER_CELL.to_f32()
-                let x = (column.to_f32() + across + BOARD_LEFT) * UNITS_PER_CELL + scatter(number, 1)
-                let y = ((row - HIDDEN_ROWS).to_f32() + down + BOARD_TOP) * UNITS_PER_CELL + scatter(number, 2)
-                let away_x = x - centre_x
-                let away_y = y - centre_y
-                let distance = std.f32.sqrt(away_x * away_x + away_y * away_y) + 1.0
-                spray.droplets[number] = Droplet {
-                    x, y,
-                    velocity_x: away_x / distance * BURST_OUTWARD + scatter(number, 3) * BURST_JITTER,
-                    velocity_y: away_y / distance * BURST_OUTWARD - BURST_UPWARD + scatter(number, 4) * BURST_JITTER,
-                    life_ms: SHORTEST_LIFE_MS + (scatter(number, 5) + 1.0) * 0.5 * LIFE_SPREAD_MS,
-                    ..Droplet.default()
-                }
-                spray.droplet_count += 1
-            }
+        for column in 0..COLUMNS { throw_cell(mut spray, Cell { row, column }, centre, 1.0) }
+    }
+}
+
+/// Splash a few single cells apart, more gently than a burst.
+pub fn Spray.splash(mut spray: Spray, cells: [Cell], centre: Point) {
+    make_room(mut spray, cells.len() * DROPLETS_PER_CELL)
+    for cell in cells { throw_cell(mut spray, cell, centre, SPLASH_FORCE) }
+}
+
+/// Turn one cell to droplets. There must be room for them.
+fn throw_cell(mut spray: Spray, cell: Cell, centre: Point, force: f32) {
+    let centre_x = (centre.x + BOARD_LEFT) * UNITS_PER_CELL
+    let centre_y = (centre.y + BOARD_TOP) * UNITS_PER_CELL
+    for i in 0..DROPLETS_PER_CELL {
+        let number = spray.droplet_count
+        let across = ((i % DROPLET_COLUMNS_PER_CELL).to_f32() + 0.5) / DROPLET_COLUMNS_PER_CELL.to_f32()
+        let down = ((i / DROPLET_COLUMNS_PER_CELL).to_f32() + 0.5) * DROPLET_COLUMNS_PER_CELL.to_f32()
+            / DROPLETS_PER_CELL.to_f32()
+        let x = (cell.column.to_f32() + across + BOARD_LEFT) * UNITS_PER_CELL + scatter(number, 1)
+        let y = ((cell.row - HIDDEN_ROWS).to_f32() + down + BOARD_TOP) * UNITS_PER_CELL + scatter(number, 2)
+        let away_x = x - centre_x
+        let away_y = y - centre_y
+        let distance = std.f32.sqrt(away_x * away_x + away_y * away_y) + 1.0
+        let outward = BURST_OUTWARD * force / distance
+        let jitter = BURST_JITTER * force
+        spray.droplets[number] = Droplet {
+            x, y,
+            velocity_x: away_x * outward + scatter(number, 3) * jitter,
+            velocity_y: away_y * outward - BURST_UPWARD * force + scatter(number, 4) * jitter,
+            life_ms: SHORTEST_LIFE_MS + (scatter(number, 5) + 1.0) * 0.5 * LIFE_SPREAD_MS,
+            ..Droplet.default()
         }
+        spray.droplet_count += 1
     }
 }
 

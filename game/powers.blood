@@ -1,0 +1,216 @@
+/// Rare pieces carry a power in one of their cells. Clearing the row that cell
+/// is in sets it off. These are rules: they change the board, and the same seed
+/// always deals the same ones.
+namespace bloodtris
+
+pub const NO_POWER: u8 = 0
+/// The next five pieces are straight lines.
+pub const POWER_TRANSFUSION: u8 = 1
+/// Pieces fall as slowly as at level 1, and the boost's clock stands still.
+pub const POWER_CLOT: u8 = 2
+/// The bottom rows burst, full or not.
+pub const POWER_HEMORRHAGE: u8 = 3
+/// The next piece is liquid, and fills the lowest holes.
+pub const POWER_MELT: u8 = 4
+/// Something eats the tallest column, a cell at a time.
+pub const POWER_LEECH: u8 = 5
+/// Dropping a piece on the beat raises the boost.
+pub const POWER_HEARTBEAT: u8 = 6
+pub const POWER_COUNT: u8 = 6
+
+/// One piece in this many carries a power.
+pub const POWER_ODDS: u32 = 40
+/// Out of these draws, one is a transfusion and two are each of the others.
+const POWER_DRAWS: u64 = 11
+/// Keeps the draws for powers apart from the draws for the bag.
+const POWER_SEED_OFFSET: u64 = 7919
+
+pub const TRANSFUSION_PIECES: u32 = 5
+pub const CLOT_MS: u32 = 10000
+pub const HEMORRHAGE_ROWS: i32 = 3
+pub const LEECH_MS: u32 = 8000
+pub const LEECH_BITE_MS: u32 = 1000
+pub const HEARTBEAT_MS: u32 = 15000
+pub const BEAT_MS: u32 = 600
+/// How far from the beat a drop still counts, either way.
+pub const BEAT_TOLERANCE_MS: u32 = 110
+/// A drop on the beat leaves the boost at least this long.
+pub const BEAT_BOOST_MS: u32 = 5000
+
+@repr(C)
+@derive(Copy)
+pub struct Powers {
+    /// The power in the falling piece, and which of its four cells holds it.
+    pub falling: u8,
+    pub falling_cell: u32,
+    pub held: u8,
+    pub held_cell: u32,
+    pub line_pieces_left: u32,
+    pub falling_melts: bool,
+    pub melt_next: bool,
+    pub clot_left_ms: u32,
+    pub leech_left_ms: u32,
+    pub heartbeat_left_ms: u32,
+    /// One piece in this many carries a power. 0 for never.
+    pub odds: u32,
+    pieces_dealt: u64,
+}
+
+fn new_powers() -> Powers {
+    Powers {
+        falling: NO_POWER, falling_cell: 0, held: NO_POWER, held_cell: 0, line_pieces_left: 0,
+        falling_melts: false, melt_next: false, clot_left_ms: 0, leech_left_ms: 0, heartbeat_left_ms: 0,
+        odds: POWER_ODDS, pieces_dealt: 0,
+    }
+}
+
+// ---- dealing ----
+
+/// The kind that will come after `position` others, transfused lines included.
+pub fn Game.next_kind(game: Game, position: u64) -> u8 {
+    let line_pieces_left = game.powers.line_pieces_left.to_u64()
+    if position < line_pieces_left { KIND_I } else { game.queue[position - line_pieces_left] }
+}
+
+/// Decide whether the piece about to arrive carries a power, and where.
+fn deal_power(mut game: Game) -> (u8, u32) {
+    game.powers.pieces_dealt += 1
+    if game.powers.odds == 0 { return (NO_POWER, 0) }
+    let draw = std.rand.splitmix_word(game.seed + POWER_SEED_OFFSET, game.powers.pieces_dealt)
+    if draw % game.powers.odds.to_u64() != 0 { return (NO_POWER, 0) }
+    let choice = std.rand.splitmix_word(draw, 1) % POWER_DRAWS
+    let cell = std.rand.splitmix_word(draw, 2) % CELLS_PER_PIECE
+    // 0 is a transfusion, 1 and 2 a clot, 3 and 4 a hemorrhage, and so on.
+    (((choice + 1) / 2 + 1).to_u8(), cell.to_u32())
+}
+
+// ---- landing ----
+
+/// Put the piece's power on the board, in whichever cell ended up holding it.
+fn place_power(mut game: Game, cells: [Cell; 4]) {
+    let cell = cells[game.powers.falling_cell.to_u64()]
+    game.cell_powers[cell_index(cell.row, cell.column)] = game.powers.falling
+}
+
+/// The empty cell a drop of liquid would find: the lowest, then the nearest to `column`.
+fn lowest_hole(game: Game, column: i32) -> Cell {
+    for distance_from_floor in 0..ROWS {
+        let row = ROWS - 1 - distance_from_floor
+        for distance in 0..COLUMNS {
+            for candidate in [column - distance, column + distance] {
+                if is_inside(row, candidate) && game.kind_at(row, candidate) == EMPTY {
+                    return Cell { row, column: candidate }
+                }
+            }
+        }
+    }
+    Cell { row: 0, column }
+}
+
+/// Fill four holes with a liquid piece, wherever they are buried.
+fn pour_falling_piece(mut game: Game) {
+    let poured = game.falling
+    let filled = piece_cells(poured)
+    for i in 0..CELLS_PER_PIECE {
+        let hole = lowest_hole(game, filled[i].column)
+        game.cells[cell_index(hole.row, hole.column)] = poured.kind
+        filled[i] = hole
+    }
+    place_power(mut game, filled)
+    emit(mut game, .Melted { piece: poured, cells: filled })
+}
+
+// ---- setting off ----
+
+/// How many of each power lie in the rows about to be cleared.
+fn powers_in_rows(game: Game, row_mask: u32) -> [u32; 7] {
+    let counts: [u32; 7] = [0; 7]
+    for row in 0..ROWS {
+        if row_mask & row_bit(row) == 0 { continue }
+        for column in 0..COLUMNS { counts[game.cell_powers[cell_index(row, column)].to_u64()] += 1 }
+    }
+    counts
+}
+
+fn set_off_powers(mut game: Game, counts: [u32; 7]) {
+    for power in 1..=POWER_COUNT {
+        for _ in 0..counts[power.to_u64()] { set_off(mut game, power) }
+    }
+}
+
+fn set_off(mut game: Game, power: u8) {
+    emit(mut game, .PowerStarted { power: power.to_u32() })
+    match power {
+        1u8 => { game.powers.line_pieces_left += TRANSFUSION_PIECES }
+        2u8 => { game.powers.clot_left_ms = CLOT_MS }
+        3u8 => burst_bottom_rows(mut game)
+        4u8 => { game.powers.melt_next = true }
+        5u8 => { game.powers.leech_left_ms = LEECH_MS }
+        6u8 => { game.powers.heartbeat_left_ms = HEARTBEAT_MS }
+        _ => {}
+    }
+}
+
+fn burst_bottom_rows(mut game: Game) {
+    let row_mask: u32 = 0
+    for row in (ROWS - HEMORRHAGE_ROWS)..ROWS {
+        let has_cells = false
+        for column in 0..COLUMNS {
+            if game.kind_at(row, column) != EMPTY { has_cells = true }
+        }
+        if has_cells { row_mask |= row_bit(row) }
+    }
+    if row_mask == 0 { return }
+    remove_rows(mut game, row_mask)
+    emit(mut game, .Hemorrhaged { row_mask })
+}
+
+// ---- while they last ----
+
+/// The top cell of the tallest column, which is what a leech is after.
+pub fn Game.tallest_cell(game: Game) -> Option<Cell> {
+    for row in 0..ROWS {
+        for column in 0..COLUMNS {
+            if game.kind_at(row, column) != EMPTY { return .Some(Cell { row, column }) }
+        }
+    }
+    .None
+}
+
+fn bite(mut game: Game) {
+    let .Some(cell) = game.tallest_cell() else { return }
+    let index = cell_index(cell.row, cell.column)
+    game.cells[index] = EMPTY
+    game.cell_powers[index] = NO_POWER
+    emit(mut game, .Leeched { cell })
+}
+
+fn count_down(mut left_ms: u32) { left_ms -= std.num.min(STEP_MS, left_ms) }
+
+fn run_powers(mut game: Game) {
+    count_down(mut game.powers.clot_left_ms)
+    if game.powers.leech_left_ms > 0 {
+        count_down(mut game.powers.leech_left_ms)
+        if game.powers.leech_left_ms % LEECH_BITE_MS == 0 { bite(mut game) }
+    }
+    if game.powers.heartbeat_left_ms > 0 {
+        count_down(mut game.powers.heartbeat_left_ms)
+        if game.powers.heartbeat_left_ms % BEAT_MS == 0 { emit(mut game, .Beat) }
+    }
+}
+
+/// Time since the last beat, or none if the heart is not beating.
+pub fn Game.since_beat_ms(game: Game) -> Option<u32> {
+    if game.powers.heartbeat_left_ms == 0 { return .None }
+    .Some((BEAT_MS - game.powers.heartbeat_left_ms % BEAT_MS) % BEAT_MS)
+}
+
+/// Reward a hard drop that falls on the beat.
+fn drop_on_beat(mut game: Game) {
+    let .Some(since_beat_ms) = game.since_beat_ms() else { return }
+    if std.num.min(since_beat_ms, BEAT_MS - since_beat_ms) > BEAT_TOLERANCE_MS { return }
+    game.boost_factor = std.num.min(game.boost_factor + 1, LARGEST_BOOST)
+    game.boost_left_ms = std.num.max(game.boost_left_ms, BEAT_BOOST_MS)
+    game.boost_full_ms = game.boost_left_ms
+    emit(mut game, .DroppedOnBeat)
+}

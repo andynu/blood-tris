@@ -73,6 +73,14 @@ export const SCENE_FIELDS: SceneField[] = [
   { name: "star_centre", type: "point", count: 1 },
   { name: "star_brightness", type: "number", count: 1 },
   { name: "flood_level", type: "number", count: 1 },
+  { name: "falling_power", type: "number", count: 1 },
+  { name: "falling_power_cell", type: "number", count: 1 },
+  { name: "held_power", type: "number", count: 1 },
+  { name: "held_power_cell", type: "number", count: 1 },
+  { name: "falling_liquid", type: "number", count: 1 },
+  { name: "leech_centre", type: "point", count: 1 },
+  { name: "leech_size", type: "number", count: 1 },
+  { name: "heart_pulse", type: "number", count: 1 },
 ]
 
 export type GameEvent =
@@ -87,6 +95,12 @@ export type GameEvent =
   | { type: "cleared"; rowCount: number; points: number; combo: number; backToBack: boolean }
   | { type: "levelRaised"; level: number }
   | { type: "gameEnded" }
+  | { type: "powerStarted"; power: number }
+  | { type: "hemorrhaged" }
+  | { type: "melted" }
+  | { type: "leeched" }
+  | { type: "beat" }
+  | { type: "droppedOnBeat" }
 
 function decodeEvent(numbers: Int32Array): GameEvent | undefined {
   const [code, first, second, third, fourth] = numbers
@@ -102,6 +116,12 @@ function decodeEvent(numbers: Int32Array): GameEvent | undefined {
     case 9: return { type: "cleared", rowCount: first, points: second, combo: third, backToBack: fourth === 1 }
     case 10: return { type: "levelRaised", level: first }
     case 11: return { type: "gameEnded" }
+    case 12: return { type: "powerStarted", power: first }
+    case 13: return { type: "hemorrhaged" }
+    case 14: return { type: "melted" }
+    case 15: return { type: "leeched" }
+    case 16: return { type: "beat" }
+    case 17: return { type: "droppedOnBeat" }
     default: return undefined
   }
 }
@@ -119,6 +139,14 @@ export type Status = {
   boostFactor: number
   /** How much of the boost's time is left, from 1 to 0. */
   boostShare: number
+  /** The power in the falling piece, as its number in powers.blood. 0 for none. */
+  carriedPower: number
+  linePiecesLeft: number
+  clotLeftMs: number
+  /** Whether this piece or the next is liquid. */
+  isMelting: boolean
+  leechLeftMs: number
+  heartbeatLeftMs: number
 }
 
 type Exports = {
@@ -131,6 +159,7 @@ type Exports = {
   bloodtris_advance(world: number, worldCount: number, held: number, pressed: number, stepCount: number): void
   bloodtris_set_clear_style(world: number, worldCount: number, style: number): void
   bloodtris_draw_spray(world: number, worldCount: number, mass: number, massLength: number): number
+  bloodtris_debug_set_power(world: number, worldCount: number, power: number, cell: number): void
   bloodtris_debug_set_level(world: number, worldCount: number, level: number): void
   bloodtris_toggle_pause(world: number, worldCount: number): void
   bloodtris_draw(
@@ -155,7 +184,7 @@ const MASS_LENGTH = MASS_COLUMNS * MASS_ROWS
 export const CLEAR_STYLES = ["mixed", "slosh", "burst"] as const
 export type ClearStyle = (typeof CLEAR_STYLES)[number]
 
-const STATUS_LENGTH = 10
+const STATUS_LENGTH = 16
 const NUMBERS_PER_EVENT = 6
 const EVENT_CAPACITY = 64
 const STACK_TEXELS_LENGTH = COLUMNS * STRIP_CAPACITY * 4
@@ -220,11 +249,12 @@ function createEngine(game: Exports) {
       game.bloodtris_read_status(world, 1, status, STATUS_LENGTH)
       const [
         phase, score, clearedRows, level, heldKind, holdUsed, rowsToNextLevel, stackHeight, boostFactor,
-        boostThousandths,
+        boostThousandths, carriedPower, linePiecesLeft, clotLeftMs, isMelting, leechLeftMs, heartbeatLeftMs,
       ] = new Int32Array(game.memory.buffer, status, STATUS_LENGTH)
       return {
         phase: PHASES[phase], score, clearedRows, level, heldKind, holdUsed: holdUsed === 1, rowsToNextLevel,
-        stackHeight, boostFactor, boostShare: boostThousandths / 1000,
+        stackHeight, boostFactor, boostShare: boostThousandths / 1000, carriedPower, linePiecesLeft,
+        clotLeftMs, isMelting: isMelting === 1, leechLeftMs, heartbeatLeftMs,
       }
     },
     takeEvents(): GameEvent[] {
@@ -240,6 +270,10 @@ function createEngine(game: Exports) {
     /** Lasts until the next \`start\`. */
     setClearStyle(style: ClearStyle) {
       game.bloodtris_set_clear_style(world, 1, CLEAR_STYLES.indexOf(style))
+    },
+    /** Puts a power in one of the falling piece's four cells. */
+    debugSetPower(power: number, cell: number) {
+      game.bloodtris_debug_set_power(world, 1, power, cell)
     },
     debugSetLevel(level: number) {
       game.bloodtris_debug_set_level(world, 1, level)

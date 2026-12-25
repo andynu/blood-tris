@@ -237,8 +237,26 @@ body {
 [data-message="paused"] #boost strong span { animation-play-state: paused; }
 #score { width: fit-content; transform-origin: left; }
 #score.boosted { color: var(--bright-red); }
-.boost-time { height: 5px; background: repeating-linear-gradient(135deg, #444 0 1px, transparent 1px 5px); }
-.boost-time::before {
+/* ---- the powers at work ---- */
+
+#powers {
+  left: calc(1 * var(--cell));
+  top: calc(14.6 * var(--cell));
+  width: calc(6 * var(--cell));
+  padding: 0;
+  list-style: none;
+  font-size: .93em;
+  line-height: 1.35;
+}
+#powers li { margin-bottom: .55em; }
+#powers strong { display: block; color: var(--bright-red); text-transform: uppercase; letter-spacing: .04em; }
+#powers .carried strong { color: #fff; }
+#powers .carried strong::after { content: " \2193"; }
+#powers .time-left { width: calc(5 * var(--cell)); }
+#powers .carried .time-left { display: none; }
+
+.time-left { height: 5px; background: repeating-linear-gradient(135deg, #444 0 1px, transparent 1px 5px); }
+.time-left::before {
   content: "";
   display: block;
   height: 100%;
@@ -250,8 +268,8 @@ body {
 #debug-notice {
   position: absolute;
   left: calc(1 * var(--cell));
-  top: calc(15.4 * var(--cell));
-  width: calc(6 * var(--cell));
+  bottom: calc(.4 * var(--cell));
+  width: calc(6.4 * var(--cell));
   margin: 0;
   color: var(--quiet-ink);
   font-size: .86em;

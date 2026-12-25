@@ -116,6 +116,20 @@ export function createSound() {
     })
   }
 
+  /** Quick notes climbing over a swell of noise. */
+  const playPower = () => {
+    BASS_NOTES.forEach((note, position) => {
+      playTone({ from: note * 4, to: note * 4, seconds: 0.3, volume: 0.09, delay: position * 0.07, shape: "triangle" })
+    })
+    playNoise({ from: 300, to: 2600, seconds: 0.45, volume: 0.07 })
+  }
+
+  /** Lub, then a softer dub. */
+  const playHeartbeat = () => {
+    playTone({ from: 96, to: 44, seconds: 0.13, volume: 0.32 })
+    playTone({ from: 84, to: 42, seconds: 0.11, volume: 0.18, delay: 0.17 })
+  }
+
   const playEnding = () => {
     [...BASS_NOTES].reverse().forEach((note, position) => {
       playTone({ from: note, to: note * 0.94, seconds: 0.4, volume: 0.24, delay: position * 0.15, shape: "triangle" })
@@ -136,6 +150,14 @@ export function createSound() {
         playTone({ from: 293.66, to: 293.66, seconds: 0.16, volume: 0.1, delay: 0.28, shape: "triangle" })
         return playTone({ from: 440, to: 440, seconds: 0.26, volume: 0.1, delay: 0.4, shape: "triangle" })
       case "gameEnded": return playEnding()
+      case "powerStarted": return playPower()
+      case "hemorrhaged": return playNoise({ from: 1800, to: 160, seconds: 0.8, volume: 0.24, sharpness: 0.7 })
+      case "melted":
+        playNoise({ from: 1200, to: 140, seconds: 0.45, volume: 0.2, sharpness: 2 })
+        return playTone({ from: 260, to: 60, seconds: 0.4, volume: 0.16 })
+      case "leeched": return playSquelch(0.16)
+      case "beat": return playHeartbeat()
+      case "droppedOnBeat": return playTone({ from: 587.33, to: 587.33, seconds: 0.22, volume: 0.12, shape: "triangle" })
     }
   }
 

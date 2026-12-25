@@ -86,12 +86,23 @@ pub enum Event {
     Cleared { row_mask: u32, row_count: u32, points: u32, combo: u32, back_to_back: bool },
     LevelRaised { level: u32 },
     GameEnded,
+    PowerStarted { power: u32 },
+    /// Rows removed from the bottom without being full.
+    Hemorrhaged { row_mask: u32 },
+    /// A liquid piece landed at `piece` and filled `cells` instead.
+    Melted { piece: Piece, cells: [Cell; 4] },
+    Leeched { cell: Cell },
+    Beat,
+    DroppedOnBeat,
 }
 
 /// `@repr(C)` because the whole game lives in memory that JavaScript allocates.
 @repr(C)
 pub struct Game {
     pub cells: [u8; 240],
+    /// The power lying in each cell. See powers.blood.
+    pub cell_powers: [u8; 240],
+    pub powers: Powers,
     pub falling: Piece,
     pub held_kind: u8,
     pub hold_used: bool,
@@ -126,7 +137,7 @@ pub struct Game {
 
 pub fn Game.new(seed: u64) -> Game {
     let game = Game {
-        cells: [EMPTY; 240], falling: Piece.default(), held_kind: EMPTY, hold_used: false,
+        cells: [EMPTY; 240], cell_powers: [NO_POWER; 240], powers: new_powers(), falling: Piece.default(), held_kind: EMPTY, hold_used: false,
         queue: [EMPTY; 14], queue_length: 0, phase: .Playing, score: 0, cleared_row_total: 0,
         level: 1, combo: 0, four_row_streak: false, boost_factor: 1, boost_left_ms: 0, boost_full_ms: 0,
         events: [.Held; 64], event_count: 0, seed,
@@ -290,6 +301,10 @@ fn deal_bag(mut game: Game) {
 }
 
 fn take_from_queue(mut game: Game) -> u8 {
+    if game.powers.line_pieces_left > 0 {
+        game.powers.line_pieces_left -= 1
+        return KIND_I
+    }
     if game.queue_length <= KIND_COUNT { deal_bag(mut game) }
     if game.queue_length <= KIND_COUNT { deal_bag(mut game) }
     let kind = game.queue[0]
@@ -298,8 +313,12 @@ fn take_from_queue(mut game: Game) -> u8 {
     kind
 }
 
-fn spawn(mut game: Game, kind: u8) {
+fn spawn(mut game: Game, kind: u8, power: u8, power_cell: u32) {
     let column = (COLUMNS - turning_box_size(kind)) / 2
+    game.powers.falling = power
+    game.powers.falling_cell = power_cell
+    game.powers.falling_melts = game.powers.melt_next
+    game.powers.melt_next = false
     game.falling = Piece { kind, rotation: 0, row: SPAWN_ROW, column }
     game.fall_progress = 0
     game.lock_elapsed_ms = 0
@@ -316,7 +335,8 @@ fn spawn(mut game: Game, kind: u8) {
 
 fn spawn_from_queue(mut game: Game) {
     let kind = take_from_queue(mut game)
-    spawn(mut game, kind)
+    let (power, power_cell) = deal_power(mut game)
+    spawn(mut game, kind, power, power_cell)
 }
 
 fn end_game(mut game: Game) {
@@ -378,9 +398,19 @@ fn fall_one_row(mut game: Game) -> bool {
 fn swap_held(mut game: Game) {
     if game.hold_used { return }
     let released_kind = game.held_kind
+    let released_power = game.powers.held
+    let released_cell = game.powers.held_cell
     game.held_kind = game.falling.kind
+    game.powers.held = game.powers.falling
+    game.powers.held_cell = game.powers.falling_cell
+    // Holding a liquid piece makes the one that takes its place liquid instead.
+    if game.powers.falling_melts { game.powers.melt_next = true }
     emit(mut game, .Held)
-    if released_kind == EMPTY { spawn_from_queue(mut game) } else { spawn(mut game, released_kind) }
+    if released_kind == EMPTY {
+        spawn_from_queue(mut game)
+    } else {
+        spawn(mut game, released_kind, released_power, released_cell)
+    }
     game.hold_used = true
 }
 
@@ -390,6 +420,7 @@ fn drop_to_floor(mut game: Game) {
     game.falling = landing
     let _ = add_points(mut game, 2 * distance.to_u32())
     emit(mut game, .HardDropped { piece: landing, distance })
+    drop_on_beat(mut game)
     lock_falling_piece(mut game)
 }
 
@@ -435,7 +466,7 @@ pub fn fall_interval_us(level: u32) -> u32 {
 const MILLIONTHS_PER_ROW: u32 = 1000000
 
 fn apply_gravity(mut game: Game, soft_dropping: bool) {
-    let interval_us = fall_interval_us(game.level)
+    let interval_us = fall_interval_us(if game.powers.clot_left_ms > 0 { 1 } else { game.level })
     if soft_dropping { interval_us = std.num.max(interval_us / SOFT_DROP_SPEEDUP, 1) }
     // At the top speeds a piece crosses the whole board in one step, and no more than that.
     let rows_in_millionths = STEP_MS.to_u64() * 1000 * MILLIONTHS_PER_ROW.to_u64() / interval_us.to_u64()
@@ -460,14 +491,27 @@ fn run_lock_delay(mut game: Game) {
     if game.lock_elapsed_ms >= LOCK_DELAY_MS { lock_falling_piece(mut game) }
 }
 
-fn lock_falling_piece(mut game: Game) {
+/// Fill the falling piece's cells. Returns whether all of them are above the visible board.
+fn set_falling_piece(mut game: Game) -> bool {
     let locked = game.falling
+    let cells = piece_cells(locked)
     let entirely_hidden = true
-    for cell in piece_cells(locked) {
+    for cell in cells {
         game.cells[cell_index(cell.row, cell.column)] = locked.kind
         if cell.row >= HIDDEN_ROWS { entirely_hidden = false }
     }
+    place_power(mut game, cells)
     emit(mut game, .Locked { piece: locked })
+    entirely_hidden
+}
+
+fn lock_falling_piece(mut game: Game) {
+    let entirely_hidden = false
+    if game.powers.falling_melts {
+        pour_falling_piece(mut game)
+    } else {
+        entirely_hidden = set_falling_piece(mut game)
+    }
     let row_mask = full_rows(game)
     if row_mask == 0 {
         game.combo = 0
@@ -476,8 +520,10 @@ fn lock_falling_piece(mut game: Game) {
             return
         }
     } else {
+        let power_counts = powers_in_rows(game, row_mask)
         remove_rows(mut game, row_mask)
         award_clear(mut game, row_mask)
+        set_off_powers(mut game, power_counts)
     }
     game.hold_used = false
     spawn_from_queue(mut game)
@@ -506,11 +552,15 @@ fn remove_rows(mut game: Game, row_mask: u32) {
         if row_mask & row_bit(source_row) != 0 { continue }
         for column in 0..COLUMNS {
             game.cells[cell_index(target_row, column)] = game.cells[cell_index(source_row, column)]
+            game.cell_powers[cell_index(target_row, column)] = game.cell_powers[cell_index(source_row, column)]
         }
         target_row -= 1
     }
     for row in 0..=target_row {
-        for column in 0..COLUMNS { game.cells[cell_index(row, column)] = EMPTY }
+        for column in 0..COLUMNS {
+            game.cells[cell_index(row, column)] = EMPTY
+            game.cell_powers[cell_index(row, column)] = NO_POWER
+        }
     }
 }
 
@@ -540,6 +590,7 @@ fn begin_boost(mut game: Game, row_count: u32) {
 }
 
 fn run_boost(mut game: Game) {
+    if game.powers.clot_left_ms > 0 { return }
     game.boost_left_ms -= std.num.min(STEP_MS, game.boost_left_ms)
     if game.boost_left_ms == 0 { game.boost_factor = 1 }
 }
@@ -580,6 +631,7 @@ fn award_clear(mut game: Game, row_mask: u32) {
 pub fn Game.advance(mut game: Game, held_buttons: u32, pressed_buttons: u32) {
     if game.phase != .Playing { return }
     run_boost(mut game)
+    run_powers(mut game)
     if pressed_buttons & BUTTON_HOLD != 0 { swap_held(mut game) }
     if game.phase != .Playing { return }
     if pressed_buttons & BUTTON_ROTATE_CLOCKWISE != 0 { rotate(mut game, 1) }

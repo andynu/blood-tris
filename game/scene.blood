@@ -67,6 +67,33 @@ pub struct Scene {
     pub star_brightness: f32,
     /// How many rows deep in blood the board is, after the game ends.
     pub flood_level: f32,
+    /// Powers in the falling and held pieces, and which of the four cells holds each.
+    pub falling_power: f32,
+    pub falling_power_cell: f32,
+    pub held_power: f32,
+    pub held_power_cell: f32,
+    /// 1 for a piece that will melt when it lands.
+    pub falling_liquid: f32,
+    pub leech_centre: Point,
+    pub leech_size: f32,
+    /// 1 on a heartbeat, fading until the next.
+    pub heart_pulse: f32,
+}
+
+const HEART_PULSE_FADE_MS: f32 = 130.0
+
+fn draw_powers(game: Game, goo: Goo, mut scene: Scene) {
+    scene.falling_power = game.powers.falling.to_f32()
+    scene.falling_power_cell = game.powers.falling_cell.to_f32()
+    scene.held_power = game.powers.held.to_f32()
+    scene.held_power_cell = game.powers.held_cell.to_f32()
+    scene.falling_liquid = if game.powers.falling_melts { 1.0 } else { 0.0 }
+    scene.leech_centre = goo.leech
+    scene.leech_size = goo.leech_size
+    scene.heart_pulse = 0.0
+    if game.since_beat_ms() is .Some(since_beat_ms) {
+        scene.heart_pulse = std.f32.exp(-since_beat_ms.to_f32() / HEART_PULSE_FADE_MS)
+    }
 }
 
 fn cell_centre(cell: Cell) -> Point {
@@ -178,7 +205,7 @@ fn draw_streaks(streaks: Streaks, mut scene: Scene) {
 /// Preview cells are measured from the middle of the piece's own outline.
 fn draw_previews(game: Game, mut scene: Scene) {
     for preview in 0..PREVIEW_COUNT {
-        let kind = if preview == 0 { game.held_kind } else { game.queue[preview - 1] }
+        let kind = if preview == 0 { game.held_kind } else { game.next_kind(preview - 1) }
         scene.preview_kinds[preview] = kind.to_f32()
         if kind == EMPTY { continue }
         let cells = cells_around(Piece { kind, ..Piece.default() }, Point { x: 0.0, y: 0.0 })
@@ -193,7 +220,7 @@ fn draw_previews(game: Game, mut scene: Scene) {
 }
 
 /// One texel for each cell of each strip. Red holds the kind, green the wetness,
-/// and blue is 1 + the number of the merge a cell is still part of, or 0.
+/// blue is 1 + the number of the merge a cell is still part of, or 0, and alpha its power.
 fn draw_stack(game: Game, goo: Goo, mut scene: Scene, mut stack_texels: [u8], mut strip_lookup: [u8]) {
     scene.strip_count = goo.slosh.strip_count.to_f32()
     scene.strip_edges = goo.slosh.strip_edges()
@@ -213,6 +240,7 @@ fn draw_stack(game: Game, goo: Goo, mut scene: Scene, mut stack_texels: [u8], mu
             stack_texels[texel] = if draining { EMPTY } else { game.cells[cell] }
             stack_texels[texel + 1] = if draining { 0 } else { (goo.wetness[cell] * 255.0).to_u8() }
             stack_texels[texel + 2] = if draining { 0 } else { merge_number[cell] }
+            stack_texels[texel + 3] = if draining { NO_POWER } else { game.cell_powers[cell] }
         }
         // Past the last solid strip there is nothing more to read.
         if !draining && row < ROWS - 1 { row += 1 }
@@ -269,5 +297,6 @@ pub fn draw_scene(
     draw_falling_piece(game, goo, mut scene)
     draw_impacts(goo, mut scene)
     draw_previews(game, mut scene)
+    draw_powers(game, goo, mut scene)
     draw_stack(game, goo, mut scene, mut stack_texels, mut strip_lookup)
 }

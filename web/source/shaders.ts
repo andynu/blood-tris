@@ -134,6 +134,38 @@ vec4 dry_ink(int kind, vec3 normal, vec2 within_cell) {
 }
 `
 
+/** Seven rows of seven dots for each power, in the order of powers.blood. */
+const POWER_SYMBOLS = [
+  // Transfusion: a cross.
+  ["0011100", "0011100", "1111111", "1111111", "1111111", "0011100", "0011100"],
+  // Clot: an hourglass.
+  ["1111111", "0111110", "0011100", "0001000", "0010100", "0111110", "1111111"],
+  // Hemorrhage: a burst.
+  ["1001001", "0101010", "0011100", "1111111", "0011100", "0101010", "1001001"],
+  // Melt: a drop.
+  ["0001000", "0011100", "0011100", "0111110", "1111111", "1111111", "0111110"],
+  // Leech: a worm.
+  ["0111110", "1100011", "1100000", "0111110", "0000011", "1100011", "0111110"],
+  // Heartbeat: a heart.
+  ["0110110", "1111111", "1111111", "1111111", "0111110", "0011100", "0001000"],
+].flat().map(row => parseInt(row, 2))
+
+const POWER_MARKS = `
+const int POWER_SYMBOLS[${POWER_SYMBOLS.length}] = int[${POWER_SYMBOLS.length}](${POWER_SYMBOLS.join(", ")});
+const float SYMBOL_DOT = .1;
+
+/** A cell that holds a power glows, with the power's symbol on it. */
+vec4 mark_power(vec4 printed, int power, vec2 within_cell) {
+  if (power == 0 || rounded_box_distance(within_cell, vec2(.43), .12) > 0.) return printed;
+  ivec2 symbol_dot = ivec2(floor(within_cell / SYMBOL_DOT + 3.5));
+  bool inside = all(greaterThanEqual(symbol_dot, ivec2(0))) && all(lessThan(symbol_dot, ivec2(7)));
+  if (inside && ((POWER_SYMBOLS[(power - 1) * 7 + symbol_dot.y] >> (6 - symbol_dot.x)) & 1) == 1) {
+    return vec4(.80, .04, .13, 1.);
+  }
+  return vec4(PAPER, .74 + .24 * sin(goo_seconds * 5.));
+}
+`
+
 const BODIES = `
 const float CELL_INSET = .02;
 const float CELL_CORNER_RADIUS = .16;
@@ -217,6 +249,7 @@ const int SELF = 4;
 bool neighbor_filled[NEIGHBOR_COUNT];
 int neighbor_kind[NEIGHBOR_COUNT];
 int neighbor_merge[NEIGHBOR_COUNT];
+int neighbor_power[NEIGHBOR_COUNT];
 float neighbor_wetness[NEIGHBOR_COUNT];
 vec2 neighbor_centre[NEIGHBOR_COUNT];
 vec2 neighbor_half_size[NEIGHBOR_COUNT];
@@ -256,6 +289,7 @@ bool find_neighbors(vec2 point) {
     neighbor_kind[i] = int(texel.r);
     neighbor_wetness[i] = float(texel.g) / 255.;
     neighbor_merge[i] = int(texel.b) - 1;
+    neighbor_power[i] = int(texel.a);
     neighbor_centre[i] = vec2(float(neighbor_column) + .5, (top + bottom) * .5);
     neighbor_half_size[i] = vec2(.5, (bottom - top) * .5) - CELL_INSET;
     any_filled = true;
@@ -388,7 +422,7 @@ vec4 stack_ink(vec2 drawn_point) {
   vec4 printed = wetness > 0. ? mix(dried, wet_light(normal), wetness) : dried;
   // The crease stays dark, whichever way its sides face.
   printed.a *= mix(mix(.25, 1., smoothstep(.01, -.05, owner_distance)), 1., gooey);
-  return printed;
+  return mark_power(printed, neighbor_power[owner], point - neighbor_centre[owner]);
 }
 `
 
@@ -507,7 +541,11 @@ vec2 to_resting_piece(vec2 from_centre) {
 float falling_distance(vec2 from_centre) {
   vec2 point = to_resting_piece(from_centre);
   float ripple = sin(point.x * 5.3 + goo_seconds * 31.) * sin(point.y * 4.7 - goo_seconds * 27.);
-  return body_distance(point, falling_cells) + ripple * falling_jiggle * .035;
+  float wobbling = body_distance(point, falling_cells) + ripple * falling_jiggle * .035;
+  if (falling_liquid < .5) return wobbling;
+  // A liquid piece never holds quite still.
+  float slop = sin(point.x * 3.1 + goo_seconds * 6.) + sin(point.y * 3.7 - goo_seconds * 4.7 + point.x);
+  return wobbling + slop * .06;
 }
 
 /** A slow swell under the skin catches the light, but never reaches the outline. */
@@ -522,12 +560,36 @@ vec4 falling_ink(vec2 point) {
   vec2 from_centre = point - falling_centre;
   if (length(from_centre) > BODY_REACH || falling_distance(from_centre) > 0.) return NO_INK;
   float spacing = 1. / dots_per_cell;
-  return wet_light(normal_from_heights(
+  vec4 printed = wet_light(normal_from_heights(
     falling_height_at(from_centre),
     falling_height_at(from_centre + vec2(spacing, 0.)),
     falling_height_at(from_centre + vec2(0., spacing)),
     spacing
   ));
+  return mark_power(printed, int(falling_power), to_resting_piece(from_centre) - falling_cells[int(falling_power_cell)]);
+}
+
+/** Something wet and hungry, humped over the top of a column. */
+float leech_distance(vec2 point) {
+  vec2 from_middle = point - leech_centre - vec2(0., -.40);
+  float hump = sin(from_middle.x * 3.6 - goo_seconds * 8.) * .17;
+  vec2 along = vec2(max(abs(from_middle.x) - .72 * leech_size, 0.), from_middle.y - hump);
+  float taper = .40 - .10 * from_middle.x;
+  return length(along) - taper * leech_size;
+}
+
+vec4 leech_ink(vec2 point) {
+  if (leech_size < .05 || length(point - leech_centre) > 2.2 || leech_distance(point) > 0.) return NO_INK;
+  float spacing = 1. / dots_per_cell;
+  vec4 lit = wet_light(normal_from_heights(
+    cushion_height(leech_distance(point), .42),
+    cushion_height(leech_distance(point + vec2(spacing, 0.)), .42),
+    cushion_height(leech_distance(point + vec2(0., spacing)), .42),
+    spacing
+  ));
+  // Rings along its body tell it from loose blood.
+  float ring = step(.68, fract((point.x - leech_centre.x) * 4.));
+  return vec4(lit.rgb, min(lit.a * 1.25, 1.) * mix(1., .30, ring));
 }
 
 vec4 ghost_ink(vec2 point) {
@@ -561,6 +623,7 @@ vec4 preview_ink(vec2 stage_point) {
         spacing
       );
       vec4 dried = dry_ink(kind, normal, within_cell);
+      if (preview == 0 && i == int(held_power_cell)) dried = mark_power(dried, int(held_power), within_cell);
       return vec4(dried.rgb, dried.a * preview_strength[preview]);
     }
   }
@@ -584,7 +647,9 @@ vec4 board_ink(vec2 point) {
     vec3 hot = mix(vec3(.96, .20, .32), PAPER, running * .8);
     float tone = mix(.18, .62, smoothstep(0., 9., point.y));
     float glowing = step(.01, boost_heat);
-    return vec4(mix(GRAY, hot, glowing), tone + glowing * (.12 + .25 * boost_heat) + running * .4);
+    vec4 wall = vec4(mix(GRAY, hot, glowing), tone + glowing * (.12 + .25 * boost_heat) + running * .4);
+    // Every heartbeat lights them up.
+    return vec4(mix(wall.rgb, PAPER, heart_pulse), max(wall.a, heart_pulse));
   }
   if (past_side.x > 0. || past_side.y > 0.) return NO_INK;
   // One faint dot at each corner of the grid, to count columns by.
@@ -656,7 +721,7 @@ uniform bool has_spray;
 uniform highp sampler2D spray_texture;
 
 out vec4 ink;
-${TOOLS}${LIGHT}${BODIES}${STACK}${LIQUID}${PIECES}${BACKDROP}
+${TOOLS}${LIGHT}${POWER_MARKS}${BODIES}${STACK}${LIQUID}${PIECES}${BACKDROP}
 vec4 lay_over(vec4 above, vec4 below) { return above.a > .02 ? above : below; }
 vec4 larger_dot(vec4 first, vec4 second) { return first.a > second.a ? first : second; }
 
@@ -675,6 +740,7 @@ void main() {
   printed = larger_dot(ring_ink(point), printed);
   printed = lay_over(liquid_ink(dipped_point), printed);
   printed = lay_over(stack_ink(dipped_point), printed);
+  printed = lay_over(leech_ink(dipped_point), printed);
   printed = lay_over(flood_ink(dipped_point), printed);
   printed = lay_over(spray_ink(stage_point), printed);
   printed = larger_dot(star_ink(point), printed);
