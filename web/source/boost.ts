@@ -2,7 +2,10 @@
 // ink dots. Both grow wilder with the multiplier.
 import type { GameEvent, Status } from "./engine.ts"
 
-const LARGEST_FACTOR = 5
+/** Stacked multipliers go higher than this, but the fire can't get any wilder. */
+const HOTTEST_FACTOR = 10
+/** The digits have a color for each multiplier up to this one. */
+const LAST_DIGIT_COLOR = 5
 const FIRE_COLUMNS = 54
 const FIRE_ROWS = 42
 const MOST_SPARKS = 26
@@ -19,9 +22,9 @@ const COLDEST_DOT = 0.06
 /** From cool to hot: the red ramp of the site's drum pads. */
 const FLAME_COLORS = ["#a31429", "#e0213c", "#f54860", "#ff9aa8", "#faf1ec"]
 
-/** 0 with no boost, 1 at the largest. */
+/** 0 with no boost, 1 at the hottest. The first steps count for the most. */
 export function boostHeat(factor: number): number {
-  return Math.max(0, Math.min(1, (factor - 1) / (LARGEST_FACTOR - 1)))
+  return Math.min(1, (factor - 1) / (HOTTEST_FACTOR - 1)) ** 0.6
 }
 
 /** Warmth from 0 to 1 sets both the size and the color. Only the very hottest dots are white. */
@@ -156,7 +159,7 @@ export function createBoost(reducedMotion: MediaQueryList) {
       if (boostFactor !== shownFactor) {
         shownFactor = boostFactor
         panel.hidden = boostFactor === 1
-        panel.dataset.factor = String(boostFactor)
+        panel.dataset.factor = String(Math.min(boostFactor, LAST_DIGIT_COLOR))
         panel.style.setProperty("--heat", String(heat))
         score.classList.toggle("boosted", boostFactor > 1)
         if (boostFactor > 1) writeDigits(boostFactor)

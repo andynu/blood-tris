@@ -460,17 +460,34 @@ test "a boost multiplies the next clear and drops, but not the clear that earned
     let distance = (game.landing_piece().row - 10).to_u32()
     let score_before = game.score
     press(mut game, BUTTON_HARD_DROP)
-    assert game.score - score_before == 3 * 2 * distance
+    // That clear stacked its own two onto the three.
+    assert game.score - score_before == 5 * 2 * distance
 }
 
-test "a smaller clear leaves a larger boost alone, and an equal one restarts it" {
+test "boosts stack while time is left, and end together" {
     let game = game_with(KIND_I)
-    points_for_clear(mut game, 3)
-    for _ in 0..200u32 { run_boost(mut game) }
+    points_for_clear(mut game, 1)
     boosted_points_for_clear(mut game, 1)
-    assert game.boost_factor == 4 && game.boost_left_ms < 10001
+    assert game.boost_factor == 4 && game.boost_left_ms == 5000
     boosted_points_for_clear(mut game, 3)
-    assert game.boost_factor == 4 && game.boost_left_ms == 11000
+    assert game.boost_factor == 8 && game.boost_left_ms == 11000
+    for _ in 0..200u32 { run_boost(mut game) }
+    // A small clear adds to the boost but leaves its longer time running.
+    boosted_points_for_clear(mut game, 1)
+    assert game.boost_factor == 10
+    assert game.boost_left_ms > 9000 && game.boost_left_ms <= 10000
+    assert game.boost_share() == 1000
+    for _ in 0..2000u32 { run_boost(mut game) }
+    assert game.boost_factor == 1
+    // The next one starts over.
+    boosted_points_for_clear(mut game, 1)
+    assert game.boost_factor == 2
+}
+
+test "stacking stops at the largest boost" {
+    let game = game_with(KIND_I)
+    for _ in 0..12u32 { boosted_points_for_clear(mut game, 4) }
+    assert game.boost_factor == LARGEST_BOOST
 }
 
 test "a boost waits while the game is paused" {
