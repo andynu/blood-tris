@@ -23,14 +23,38 @@ export const ROWS = VISIBLE_ROWS + HIDDEN_ROWS
 export const STRIP_CAPACITY = 32
 export const STRIP_LOOKUP_LENGTH = 384
 export const PREVIEW_COUNT = 5
+export const MERGE_CAPACITY = 2
+export const RING_CAPACITY = 3
 
 export type SceneField = { name: string; type: "number" | "point"; count: number }
 
 /** The fields of `Scene` in game/scene.blood, in order. The shader has a uniform for each. */
 export const SCENE_FIELDS: SceneField[] = [
+  { name: "goo_seconds", type: "number", count: 1 },
+  { name: "board_dip", type: "number", count: 1 },
   { name: "falling_centre", type: "point", count: 1 },
   { name: "falling_cells", type: "point", count: 4 },
+  { name: "falling_feet", type: "point", count: 1 },
+  { name: "falling_height", type: "number", count: 1 },
+  { name: "falling_lean", type: "number", count: 1 },
+  { name: "falling_stretch", type: "number", count: 1 },
+  { name: "falling_twist", type: "number", count: 1 },
+  { name: "falling_jiggle", type: "number", count: 1 },
   { name: "falling_visible", type: "number", count: 1 },
+  { name: "merge_active", type: "number", count: MERGE_CAPACITY },
+  { name: "merge_cells", type: "point", count: MERGE_CAPACITY * 4 },
+  { name: "merge_feet", type: "point", count: MERGE_CAPACITY },
+  { name: "merge_stretch", type: "number", count: MERGE_CAPACITY },
+  { name: "merge_neck_width", type: "number", count: MERGE_CAPACITY },
+  { name: "merge_settled", type: "number", count: MERGE_CAPACITY },
+  { name: "merge_contact_faces", type: "number", count: MERGE_CAPACITY * 4 },
+  { name: "ring_centre", type: "point", count: RING_CAPACITY },
+  { name: "ring_radius", type: "number", count: RING_CAPACITY },
+  { name: "ring_brightness", type: "number", count: RING_CAPACITY },
+  { name: "streak_column", type: "number", count: 4 },
+  { name: "streak_top", type: "number", count: 4 },
+  { name: "streak_bottom", type: "number", count: 4 },
+  { name: "streak_brightness", type: "number", count: 1 },
   { name: "ghost_visible", type: "number", count: 1 },
   { name: "ghost_cells", type: "point", count: 4 },
   { name: "preview_kinds", type: "number", count: PREVIEW_COUNT },
@@ -84,7 +108,8 @@ type Exports = {
   blood_alloc(byteCount: number, alignment: number): number
   bloodtris_world_size(): number
   bloodtris_scene_size(): number
-  bloodtris_start(world: number, worldCount: number, seed: number): void
+  bloodtris_start(world: number, worldCount: number, seed: number, calm: number): void
+  bloodtris_set_calm(world: number, worldCount: number, calm: number): void
   bloodtris_advance(world: number, worldCount: number, held: number, pressed: number, stepCount: number): void
   bloodtris_toggle_pause(world: number, worldCount: number): void
   bloodtris_draw(
@@ -132,8 +157,12 @@ function createEngine(game: Exports) {
   }
 
   return {
-    start(seed: number) {
-      game.bloodtris_start(world, 1, seed)
+    /** A calm game has no wobble, splashes or flashes. */
+    start(seed: number, calm: boolean) {
+      game.bloodtris_start(world, 1, seed, Number(calm))
+    },
+    setCalm(calm: boolean) {
+      game.bloodtris_set_calm(world, 1, Number(calm))
     },
     advance(heldButtons: number, pressedButtons: number, stepCount: number) {
       game.bloodtris_advance(world, 1, heldButtons, pressedButtons, stepCount)

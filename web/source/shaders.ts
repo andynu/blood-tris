@@ -9,10 +9,13 @@
 // `wet_light` is adapted from `light` in site/Finale.tsx, and `dry_light` from
 // `shade` in site/Beat.blood, both in https://github.com/anomalyco/blood
 // (MIT License, Copyright (c) 2026 Anomaly). See THIRD-PARTY-LICENSE-blood.txt.
-import { COLUMNS, PREVIEW_COUNT, SCENE_FIELDS, STRIP_LOOKUP_LENGTH, VISIBLE_ROWS, HIDDEN_ROWS, ROWS } from "./engine.ts"
+import {
+  COLUMNS, HIDDEN_ROWS, MERGE_CAPACITY, PREVIEW_COUNT, RING_CAPACITY, ROWS, SCENE_FIELDS, STRIP_LOOKUP_LENGTH,
+  VISIBLE_ROWS,
+} from "./engine.ts"
 import { BOARD_LEFT, BOARD_TOP, STAGE_COLUMNS, STAGE_ROWS, TEXT_AREAS } from "./layout.ts"
 
-const sceneUniforms = SCENE_FIELDS.map(field => {
+const SCENE_UNIFORMS = SCENE_FIELDS.map(field => {
   const type = field.type === "point" ? "vec2" : "float"
   return `uniform ${type} ${field.name}${field.count > 1 ? `[${field.count}]` : ""};`
 }).join("\n")
@@ -23,44 +26,24 @@ void main() {
   gl_Position = vec4(2. * corner - 1., 0., 1.);
 }`
 
-export const INK_FRAGMENT_SHADER = `#version 300 es
-precision highp float;
-precision highp int;
-precision highp usampler2D;
-
-const vec2 STAGE_SIZE = vec2(${STAGE_COLUMNS}., ${STAGE_ROWS}.);
-const vec2 BOARD_ORIGIN = vec2(${BOARD_LEFT}., ${BOARD_TOP}.);
-const vec2 BOARD_SIZE = vec2(${COLUMNS}., ${VISIBLE_ROWS}.);
-const float HIDDEN_ROWS = ${HIDDEN_ROWS}.;
-const vec4 TEXT_AREAS[${TEXT_AREAS.length}] = vec4[${TEXT_AREAS.length}](
-  ${TEXT_AREAS.map(area => `vec4(${area.map(edge => edge.toFixed(2)).join(", ")})`).join(",\n  ")}
-);
-
-${sceneUniforms}
-uniform float dots_per_cell;
-uniform vec2 preview_centres[${PREVIEW_COUNT}];
-uniform float preview_strength[${PREVIEW_COUNT}];
-uniform usampler2D stack_texture;
-uniform usampler2D strip_lookup;
-
-out vec4 ink;
-
-const vec3 PAPER = vec3(.97, .951, .912);
-const vec3 GRAY = vec3(.54, .53, .51);
-const vec3 NO_INK = vec3(0.);
-
-// ---- small tools ----
-
+const TOOLS = `
+/** The same number every time for the same place, so the grain never boils. */
 float random_at(vec2 position) {
   vec3 mixed = fract(position.xyx * vec3(.1031, .1030, .0973));
   mixed += dot(mixed, mixed.yzx + 33.33);
   return fract((mixed.x + mixed.y) * mixed.z);
 }
 
-/** Joins two distances with a neck of the given radius. */
-float smooth_minimum(float first, float second, float blend_radius) {
-  float overlap = max(blend_radius - abs(first - second), 0.) / max(blend_radius, 1e-4);
-  return min(first, second) - overlap * overlap * blend_radius * .25;
+/** Joins two distances with a neck of the given width. */
+float smooth_minimum(float first, float second, float neck_width) {
+  float overlap = max(neck_width - abs(first - second), 0.) / max(neck_width, 1e-4);
+  return min(first, second) - overlap * overlap * neck_width * .25;
+}
+
+/** 1 at zero, falling smoothly to nothing within a few widths. */
+float bell(float distance, float width) {
+  float scaled = distance / width;
+  return exp(-scaled * scaled);
 }
 
 float rounded_box_distance(vec2 offset, vec2 half_size, float corner_radius) {
@@ -77,8 +60,13 @@ float cushion_height(float edge_distance, float bevel) {
 vec3 normal_from_heights(float here, float right, float below, float spacing) {
   return normalize(vec3(here - right, here - below, spacing));
 }
+`
 
-// ---- light ----
+const LIGHT = `
+const vec3 PAPER = vec3(.97, .951, .912);
+const vec3 GRAY = vec3(.54, .53, .51);
+const vec3 RED = vec3(.86, .12, .23);
+const vec4 NO_INK = vec4(0.);
 
 float highlight(vec3 reflected, vec3 direction, vec3 spread) {
   vec3 offset = (reflected - direction) / spread;
@@ -111,10 +99,8 @@ float dry_light(vec3 normal) {
   return clamp(diffuse * .92 + rim + gloss * .45, 0., 1.);
 }
 
-// ---- how each kind of piece dries ----
-
 const vec3 KIND_COLORS[8] = vec3[8](
-  NO_INK,
+  vec3(0.),
   vec3(.90, .885, .85),   // I: paper
   vec3(.56, .55, .53),    // O: gray
   vec3(.76, .085, .18),   // T: red, with a pit
@@ -146,112 +132,18 @@ vec4 dry_ink(int kind, vec3 normal, vec2 within_cell) {
   }
   return vec4(color, tone);
 }
+`
 
-// ---- the stack ----
-
-const int NEIGHBOR_COUNT = 9;
-const int SELF = 4;
-bool neighbor_filled[NEIGHBOR_COUNT];
-int neighbor_kind[NEIGHBOR_COUNT];
-vec2 neighbor_centre[NEIGHBOR_COUNT];
-vec2 neighbor_half_size[NEIGHBOR_COUNT];
-
-/** Neighbors that share a face, as pairs of indexes into the 3x3 block. */
-const ivec2 FACE_PAIRS[12] = ivec2[12](
-  ivec2(0, 1), ivec2(1, 2), ivec2(3, 4), ivec2(4, 5), ivec2(6, 7), ivec2(7, 8),
-  ivec2(0, 3), ivec2(1, 4), ivec2(2, 5), ivec2(3, 6), ivec2(4, 7), ivec2(5, 8)
-);
-
+const BODIES = `
 const float CELL_INSET = .02;
 const float CELL_CORNER_RADIUS = .16;
 const float CELL_BEVEL = .30;
-/** Enough to join neighbors while leaving a crease to count cells by. */
-const float RESTING_BLEND_RADIUS = .09;
-
-int strip_at(float y) {
-  int position = int(floor((y + HIDDEN_ROWS) * ${STRIP_LOOKUP_LENGTH / ROWS}.));
-  return int(texelFetch(strip_lookup, ivec2(clamp(position, 0, ${STRIP_LOOKUP_LENGTH - 1}), 0), 0).r);
-}
-
-bool find_neighbors(vec2 point) {
-  int column = int(floor(point.x));
-  int strip = strip_at(point.y);
-  bool any_filled = false;
-  for (int i = 0; i < NEIGHBOR_COUNT; i++) {
-    int neighbor_column = column + i % 3 - 1;
-    int neighbor_strip = strip + i / 3 - 1;
-    neighbor_filled[i] = false;
-    neighbor_kind[i] = 0;
-    if (neighbor_column < 0 || neighbor_column >= ${COLUMNS}) continue;
-    if (neighbor_strip < 0 || neighbor_strip >= int(strip_count)) continue;
-    uvec4 texel = texelFetch(stack_texture, ivec2(neighbor_column, neighbor_strip), 0);
-    if (texel.r == 0u) continue;
-    float top = strip_edges[neighbor_strip];
-    float bottom = strip_edges[neighbor_strip + 1];
-    neighbor_filled[i] = true;
-    neighbor_kind[i] = int(texel.r);
-    neighbor_centre[i] = vec2(float(neighbor_column) + .5, (top + bottom) * .5);
-    neighbor_half_size[i] = vec2(.5, (bottom - top) * .5) - CELL_INSET;
-    any_filled = true;
-  }
-  return any_filled;
-}
-
-float neighbor_distance(int i, vec2 point) {
-  return rounded_box_distance(point - neighbor_centre[i], neighbor_half_size[i], CELL_CORNER_RADIUS);
-}
-
-/** Only cells that share a face are joined, so the blend never bridges a hole. */
-float stack_distance(vec2 point) {
-  float cell_distance[NEIGHBOR_COUNT];
-  float nearest = 1e3;
-  for (int i = 0; i < NEIGHBOR_COUNT; i++) {
-    cell_distance[i] = neighbor_filled[i] ? neighbor_distance(i, point) : 1e3;
-    nearest = min(nearest, cell_distance[i]);
-  }
-  for (int i = 0; i < 12; i++) {
-    int first = FACE_PAIRS[i].x;
-    int second = FACE_PAIRS[i].y;
-    if (!neighbor_filled[first] || !neighbor_filled[second]) continue;
-    nearest = min(nearest, smooth_minimum(cell_distance[first], cell_distance[second], RESTING_BLEND_RADIUS));
-  }
-  return nearest;
-}
-
-vec4 stack_ink(vec2 point) {
-  if (!find_neighbors(point)) return vec4(0.);
-  float edge_distance = stack_distance(point);
-  if (edge_distance > 0.) return vec4(0.);
-  float spacing = 1. / dots_per_cell;
-  vec3 normal = normal_from_heights(
-    cushion_height(edge_distance, CELL_BEVEL),
-    cushion_height(stack_distance(point + vec2(spacing, 0.)), CELL_BEVEL),
-    cushion_height(stack_distance(point + vec2(0., spacing)), CELL_BEVEL),
-    spacing
-  );
-  int owner = SELF;
-  float owner_distance = 1e3;
-  for (int i = 0; i < NEIGHBOR_COUNT; i++) {
-    if (!neighbor_filled[i]) continue;
-    float cell_distance = neighbor_distance(i, point);
-    if (cell_distance < owner_distance) {
-      owner_distance = cell_distance;
-      owner = i;
-    }
-  }
-  vec4 dried = dry_ink(neighbor_kind[owner], normal, point - neighbor_centre[owner]);
-  // The crease stays dark, whichever way its sides face.
-  dried.a *= mix(.25, 1., smoothstep(.01, -.05, owner_distance));
-  return dried;
-}
-
-// ---- a single piece ----
 
 const float BODY_CORNER_RADIUS = .24;
-const float BODY_BLEND_RADIUS = .34;
+const float BODY_NECK_WIDTH = .34;
+const float BODY_BEVEL = .46;
 /** No part of a body is further than this from its centre, wobble included. */
 const float BODY_REACH = 3.4;
-const float BODY_BEVEL = .46;
 
 /** Distance to a box covering one cell and reaching \`reach\` cells beyond it. */
 float arm_distance(vec2 point, vec2 cell, vec2 reach) {
@@ -296,7 +188,7 @@ float body_distance(vec2 point, vec2 cells[4]) {
         nearest = min(nearest, smooth_minimum(
           arm_distance(point, cells[first], to_first * .5),
           arm_distance(point, cells[second], to_second * .5),
-          BODY_BLEND_RADIUS
+          BODY_NECK_WIDTH
         ));
       }
     }
@@ -304,28 +196,239 @@ float body_distance(vec2 point, vec2 cells[4]) {
   return nearest;
 }
 
-vec3 body_normal(vec2 point, vec2 cells[4]) {
+/**
+ * Where a point of a wobbling body was before it wobbled.
+ *
+ * The feet stay put. \`lean\` is how far the top has swayed, and \`stretch\` how
+ * much taller the body is, which makes it narrower by the same amount.
+ */
+vec2 undo_wobble(vec2 point, vec2 feet, float height, float lean, float stretch) {
+  float grown = 1. + stretch;
+  float above_feet = (feet.y - point.y) / grown;
+  float share = above_feet / height;
+  float sway = lean * share * (.4 + .6 * share);
+  return vec2(feet.x + (point.x - sway - feet.x) * grown, feet.y - above_feet);
+}
+`
+
+const STACK = `
+const int NEIGHBOR_COUNT = 9;
+const int SELF = 4;
+bool neighbor_filled[NEIGHBOR_COUNT];
+int neighbor_kind[NEIGHBOR_COUNT];
+int neighbor_merge[NEIGHBOR_COUNT];
+float neighbor_wetness[NEIGHBOR_COUNT];
+vec2 neighbor_centre[NEIGHBOR_COUNT];
+vec2 neighbor_half_size[NEIGHBOR_COUNT];
+
+/** Neighbors that share a face, as pairs of indexes into the 3x3 block. */
+const ivec2 FACE_PAIRS[12] = ivec2[12](
+  ivec2(0, 1), ivec2(1, 2), ivec2(3, 4), ivec2(4, 5), ivec2(6, 7), ivec2(7, 8),
+  ivec2(0, 3), ivec2(1, 4), ivec2(2, 5), ivec2(3, 6), ivec2(4, 7), ivec2(5, 8)
+);
+/** Above, right, below, left: the order of the face bits in goo.blood. */
+const vec2 FACE_DIRECTIONS[4] = vec2[4](vec2(0., -1.), vec2(1., 0.), vec2(0., 1.), vec2(-1., 0.));
+
+/** Enough to join neighbors while leaving a crease to count cells by. */
+const float RESTING_NECK_WIDTH = .09;
+const int NO_MERGE = -1;
+
+int strip_at(float y) {
+  int position = int(floor((y + HIDDEN_ROWS) * ${STRIP_LOOKUP_LENGTH / ROWS}.));
+  return int(texelFetch(strip_lookup, ivec2(clamp(position, 0, ${STRIP_LOOKUP_LENGTH - 1}), 0), 0).r);
+}
+
+bool find_neighbors(vec2 point) {
+  int column = int(floor(point.x));
+  int strip = strip_at(point.y);
+  bool any_filled = false;
+  for (int i = 0; i < NEIGHBOR_COUNT; i++) {
+    int neighbor_column = column + i % 3 - 1;
+    int neighbor_strip = strip + i / 3 - 1;
+    neighbor_filled[i] = false;
+    if (neighbor_column < 0 || neighbor_column >= ${COLUMNS}) continue;
+    if (neighbor_strip < 0 || neighbor_strip >= int(strip_count)) continue;
+    uvec4 texel = texelFetch(stack_texture, ivec2(neighbor_column, neighbor_strip), 0);
+    if (texel.r == 0u) continue;
+    float top = strip_edges[neighbor_strip];
+    float bottom = strip_edges[neighbor_strip + 1];
+    neighbor_filled[i] = true;
+    neighbor_kind[i] = int(texel.r);
+    neighbor_wetness[i] = float(texel.g) / 255.;
+    neighbor_merge[i] = int(texel.b) - 1;
+    neighbor_centre[i] = vec2(float(neighbor_column) + .5, (top + bottom) * .5);
+    neighbor_half_size[i] = vec2(.5, (bottom - top) * .5) - CELL_INSET;
+    any_filled = true;
+  }
+  return any_filled;
+}
+
+float neighbor_distance(int i, vec2 point) {
+  return rounded_box_distance(point - neighbor_centre[i], neighbor_half_size[i], CELL_CORNER_RADIUS);
+}
+
+/**
+ * Distance to the solid stack, leaving out the cells of one merging piece.
+ * Only cells that share a face are joined, so the necks never bridge a hole.
+ */
+float solid_distance(vec2 point, int left_out_merge) {
+  float cell_distance[NEIGHBOR_COUNT];
+  float nearest = 1e3;
+  for (int i = 0; i < NEIGHBOR_COUNT; i++) {
+    bool counted = neighbor_filled[i] && (left_out_merge == NO_MERGE || neighbor_merge[i] != left_out_merge);
+    cell_distance[i] = counted ? neighbor_distance(i, point) : 1e3;
+    nearest = min(nearest, cell_distance[i]);
+  }
+  for (int i = 0; i < FACE_PAIRS.length(); i++) {
+    float first = cell_distance[FACE_PAIRS[i].x];
+    float second = cell_distance[FACE_PAIRS[i].y];
+    if (max(first, second) < 1.) nearest = min(nearest, smooth_minimum(first, second, RESTING_NECK_WIDTH));
+  }
+  return nearest;
+}
+
+float merging_body_distance(vec2 point, int merge) {
+  vec2 cells[4];
+  float top = 1e3;
+  for (int i = 0; i < 4; i++) {
+    cells[i] = merge_cells[merge * 4 + i];
+    top = min(top, cells[i].y - .5);
+  }
+  vec2 feet = merge_feet[merge];
+  return body_distance(undo_wobble(point, feet, feet.y - top, 0., merge_stretch[merge]), cells);
+}
+
+/** 1 where the piece touches the older stack, fading to 0 away from those faces. */
+float contact_share(vec2 point, int merge) {
+  float nearest = 1e3;
+  for (int i = 0; i < 4; i++) {
+    int faces = int(merge_contact_faces[merge * 4 + i]);
+    for (int face = 0; face < 4; face++) {
+      if (((faces >> face) & 1) == 0) continue;
+      vec2 outward = FACE_DIRECTIONS[face];
+      vec2 offset = point - merge_cells[merge * 4 + i] - outward * .5;
+      float past_end = max(abs(dot(offset, outward.yx)) - .5, 0.);
+      nearest = min(nearest, length(vec2(past_end, dot(offset, outward))));
+    }
+  }
+  return 1. - smoothstep(.25, .8, nearest);
+}
+
+/** The merging piece nearest to a point, or NO_MERGE. */
+int find_merge(vec2 point) {
+  int found = NO_MERGE;
+  float nearest = 1.1;
+  for (int merge = 0; merge < ${MERGE_CAPACITY}; merge++) {
+    if (merge_active[merge] < .5) continue;
+    if (length(point - merge_feet[merge]) > BODY_REACH + 1.) continue;
+    float body = merging_body_distance(point, merge);
+    if (body < nearest) {
+      nearest = body;
+      found = merge;
+    }
+  }
+  return found;
+}
+
+float stack_distance(vec2 point, int merge) {
+  float resting = solid_distance(point, NO_MERGE);
+  if (merge == NO_MERGE) return resting;
+  float neck_width = merge_neck_width[merge] * contact_share(point, merge);
+  float flowing = smooth_minimum(solid_distance(point, merge), merging_body_distance(point, merge), neck_width);
+  return mix(flowing, resting, merge_settled[merge]);
+}
+
+/** Shockwaves push the stack as they pass through it. */
+vec2 undo_shockwaves(vec2 point) {
+  vec2 pushed = vec2(0.);
+  for (int i = 0; i < ${RING_CAPACITY}; i++) {
+    vec2 from_centre = point - ring_centre[i];
+    float reached = length(from_centre);
+    pushed += from_centre / max(reached, .1) * ring_brightness[i] * .13 * bell(reached - ring_radius[i], .55);
+  }
+  return point - pushed;
+}
+
+vec4 stack_ink(vec2 drawn_point) {
+  vec2 point = undo_shockwaves(drawn_point);
+  int merge = find_merge(point);
+  if (!find_neighbors(point) && merge == NO_MERGE) return NO_INK;
+  float edge_distance = stack_distance(point, merge);
+  if (edge_distance > 0.) return NO_INK;
+
+  // Close to a merging piece the surface is one smooth body instead of cells.
+  float gooey = 0.;
+  if (merge != NO_MERGE) {
+    float from_body = merging_body_distance(point, merge);
+    gooey = (1. - merge_settled[merge]) * (1. - smoothstep(-.02, .10 + merge_neck_width[merge], from_body));
+  }
+  float bevel = mix(CELL_BEVEL, BODY_BEVEL, gooey);
   float spacing = 1. / dots_per_cell;
-  return normal_from_heights(
-    cushion_height(body_distance(point, cells), BODY_BEVEL),
-    cushion_height(body_distance(point + vec2(spacing, 0.), cells), BODY_BEVEL),
-    cushion_height(body_distance(point + vec2(0., spacing), cells), BODY_BEVEL),
+  vec3 normal = normal_from_heights(
+    cushion_height(edge_distance, bevel),
+    cushion_height(stack_distance(point + vec2(spacing, 0.), merge), bevel),
+    cushion_height(stack_distance(point + vec2(0., spacing), merge), bevel),
     spacing
   );
+
+  int owner = SELF;
+  float owner_distance = 1e3;
+  for (int i = 0; i < NEIGHBOR_COUNT; i++) {
+    if (!neighbor_filled[i]) continue;
+    float cell_distance = neighbor_distance(i, point);
+    if (cell_distance < owner_distance) {
+      owner_distance = cell_distance;
+      owner = i;
+    }
+  }
+  if (owner_distance > 100.) return wet_light(normal);
+
+  vec4 dried = dry_ink(neighbor_kind[owner], normal, point - neighbor_centre[owner]);
+  float wetness = max(gooey, smoothstep(0., .75, neighbor_wetness[owner]));
+  vec4 printed = wetness > 0. ? mix(dried, wet_light(normal), wetness) : dried;
+  // The crease stays dark, whichever way its sides face.
+  printed.a *= mix(mix(.25, 1., smoothstep(.01, -.05, owner_distance)), 1., gooey);
+  return printed;
+}
+`
+
+const PIECES = `
+vec2 to_resting_piece(vec2 from_centre) {
+  float turned = -falling_twist;
+  vec2 untwisted = mat2(cos(turned), sin(turned), -sin(turned), cos(turned)) * from_centre;
+  return undo_wobble(untwisted, falling_feet, falling_height, falling_lean, falling_stretch);
+}
+
+float falling_distance(vec2 from_centre) {
+  vec2 point = to_resting_piece(from_centre);
+  float ripple = sin(point.x * 5.3 + goo_seconds * 31.) * sin(point.y * 4.7 - goo_seconds * 27.);
+  return body_distance(point, falling_cells) + ripple * falling_jiggle * .035;
+}
+
+/** A slow swell under the skin catches the light, but never reaches the outline. */
+float falling_height_at(vec2 from_centre) {
+  float edge_distance = falling_distance(from_centre);
+  float swell = sin(from_centre.x * 2.9 + goo_seconds * 1.9) * sin(from_centre.y * 3.4 - goo_seconds * 1.4);
+  return cushion_height(edge_distance, BODY_BEVEL) + swell * .035 * smoothstep(0., -.3, edge_distance);
 }
 
 vec4 falling_ink(vec2 point) {
-  if (falling_visible < .5) return vec4(0.);
+  if (falling_visible < .5) return NO_INK;
   vec2 from_centre = point - falling_centre;
-  if (length(from_centre) > BODY_REACH) return vec4(0.);
-  if (body_distance(from_centre, falling_cells) > 0.) return vec4(0.);
-  return wet_light(body_normal(from_centre, falling_cells));
+  if (length(from_centre) > BODY_REACH || falling_distance(from_centre) > 0.) return NO_INK;
+  float spacing = 1. / dots_per_cell;
+  return wet_light(normal_from_heights(
+    falling_height_at(from_centre),
+    falling_height_at(from_centre + vec2(spacing, 0.)),
+    falling_height_at(from_centre + vec2(0., spacing)),
+    spacing
+  ));
 }
 
 vec4 ghost_ink(vec2 point) {
-  if (ghost_visible < .5 || length(point - ghost_cells[0]) > BODY_REACH) return vec4(0.);
+  if (ghost_visible < .5 || length(point - ghost_cells[0]) > BODY_REACH) return NO_INK;
   float edge_distance = body_distance(point, ghost_cells);
-  if (edge_distance > 0.) return vec4(0.);
+  if (edge_distance > 0.) return NO_INK;
   float outline = smoothstep(-.10, -.05, edge_distance);
   return vec4(GRAY, mix(.16, .52, outline));
 }
@@ -356,11 +459,11 @@ vec4 preview_ink(vec2 stage_point) {
       return vec4(dried.rgb, dried.a * preview_strength[preview]);
     }
   }
-  return vec4(0.);
+  return NO_INK;
 }
+`
 
-// ---- the page behind ----
-
+const BACKDROP = `
 const float WALL_GAP = .14;
 const float WALL_WIDTH = .10;
 
@@ -371,19 +474,19 @@ vec4 board_ink(vec2 point) {
   bool in_floor = past_side.x < WALL_GAP + WALL_WIDTH
     && point.y > BOARD_SIZE.y + WALL_GAP && point.y < BOARD_SIZE.y + WALL_GAP + WALL_WIDTH;
   if (in_wall || in_floor) return vec4(GRAY, mix(.18, .62, smoothstep(0., 9., point.y)));
-  if (past_side.x > 0. || past_side.y > 0.) return vec4(0.);
+  if (past_side.x > 0. || past_side.y > 0.) return NO_INK;
   // One faint dot at each corner of the grid, to count columns by.
   vec2 from_corner = abs(point - round(point)) * dots_per_cell;
   bool at_corner = from_corner.x <= .5 && from_corner.y <= .5;
-  return at_corner ? vec4(GRAY, .5) : vec4(0.);
+  return at_corner ? vec4(GRAY, .5) : NO_INK;
 }
 
 vec4 dust_ink(vec2 stage_point, vec2 dot_index) {
-  if (random_at(dot_index) < .9976) return vec4(0.);
+  if (random_at(dot_index) < .9976) return NO_INK;
   for (int i = 0; i < TEXT_AREAS.length(); i++) {
     vec2 start = TEXT_AREAS[i].xy;
     vec2 end = TEXT_AREAS[i].zw;
-    if (all(greaterThan(stage_point, start)) && all(lessThan(stage_point, end))) return vec4(0.);
+    if (all(greaterThan(stage_point, start)) && all(lessThan(stage_point, end))) return NO_INK;
   }
   vec2 to_edge = min(stage_point, STAGE_SIZE - stage_point);
   float fade = smoothstep(0., 2.5, min(to_edge.x, to_edge.y));
@@ -392,22 +495,72 @@ vec4 dust_ink(vec2 stage_point, vec2 dot_index) {
   return vec4(PAPER * (.35 + .5 * random_at(dot_index + 71.)), fade * (.4 + .6 * random_at(dot_index + 13.)));
 }
 
+/** The blur of a hard drop, brightest just above where the piece landed. */
+vec4 streak_ink(vec2 point, vec2 dot_index) {
+  float brightest = 0.;
+  float along = 0.;
+  for (int i = 0; i < 4; i++) {
+    if (abs(point.x - streak_column[i]) > .44) continue;
+    if (point.y < streak_top[i] || point.y > streak_bottom[i] + .3) continue;
+    along = clamp((point.y - streak_top[i]) / max(streak_bottom[i] - streak_top[i], .01), 0., 1.);
+    brightest = streak_brightness * along * along;
+  }
+  float thread = .25 + .75 * random_at(vec2(dot_index.x, 3.));
+  return vec4(mix(RED, PAPER, pow(along, 6.) * streak_brightness), brightest * thread);
+}
+
+vec4 ring_ink(vec2 point) {
+  float brightest = 0.;
+  for (int i = 0; i < ${RING_CAPACITY}; i++) {
+    float from_ring = length(point - ring_centre[i]) - ring_radius[i];
+    brightest = max(brightest, ring_brightness[i] * bell(from_ring, .09));
+  }
+  return vec4(mix(RED, PAPER, smoothstep(.3, .9, brightest)), brightest);
+}
+`
+
+export const INK_FRAGMENT_SHADER = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp usampler2D;
+
+const vec2 STAGE_SIZE = vec2(${STAGE_COLUMNS}., ${STAGE_ROWS}.);
+const vec2 BOARD_ORIGIN = vec2(${BOARD_LEFT}., ${BOARD_TOP}.);
+const vec2 BOARD_SIZE = vec2(${COLUMNS}., ${VISIBLE_ROWS}.);
+const float HIDDEN_ROWS = ${HIDDEN_ROWS}.;
+const vec4 TEXT_AREAS[${TEXT_AREAS.length}] = vec4[${TEXT_AREAS.length}](
+  ${TEXT_AREAS.map(area => `vec4(${area.map(edge => edge.toFixed(2)).join(", ")})`).join(",\n  ")}
+);
+
+${SCENE_UNIFORMS}
+uniform float dots_per_cell;
+uniform vec2 preview_centres[${PREVIEW_COUNT}];
+uniform float preview_strength[${PREVIEW_COUNT}];
+uniform usampler2D stack_texture;
+uniform usampler2D strip_lookup;
+
+out vec4 ink;
+${TOOLS}${LIGHT}${BODIES}${STACK}${PIECES}${BACKDROP}
 vec4 lay_over(vec4 above, vec4 below) { return above.a > .02 ? above : below; }
+vec4 larger_dot(vec4 first, vec4 second) { return first.a > second.a ? first : second; }
 
 void main() {
   vec2 dot_index = floor(gl_FragCoord.xy);
   float stagger = mod(dot_index.y, 2.) * .5;
   vec2 stage_point = (dot_index + vec2(.5 + stagger, .5)) / dots_per_cell;
   vec2 point = stage_point - BOARD_ORIGIN;
+  vec2 dipped_point = point - vec2(0., board_dip);
 
   vec4 printed = dust_ink(stage_point, dot_index);
-  printed = lay_over(board_ink(point), printed);
+  printed = lay_over(board_ink(dipped_point), printed);
   printed = lay_over(preview_ink(stage_point), printed);
-  printed = lay_over(ghost_ink(point), printed);
-  printed = lay_over(stack_ink(point), printed);
+  printed = lay_over(ghost_ink(dipped_point), printed);
+  printed = larger_dot(streak_ink(point, dot_index), printed);
+  printed = larger_dot(ring_ink(point), printed);
+  printed = lay_over(stack_ink(dipped_point), printed);
   printed = lay_over(falling_ink(point), printed);
 
-  // A little uneven inking, fixed to the page so it never boils.
+  // A little uneven inking, fixed to the page.
   printed.a *= 1. + .10 * (random_at(dot_index + 5.) - .5);
   ink = clamp(printed, 0., 1.);
 }`

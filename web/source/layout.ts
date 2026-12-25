@@ -20,6 +20,7 @@ export const USED_HOLD_STRENGTH = 0.4
 /** Left, top, right and bottom of each block of words. Star dust keeps out of them. */
 export const TEXT_AREAS = [
   [0.7, 0.3, 6, 1.8],
+  [21.5, 0.3, 25.7, 1.8],
   [0.7, 2.2, 3.4, 3.6],
   [19.7, 2.2, 23.1, 3.6],
   [0.7, 7.8, 5.5, 15],

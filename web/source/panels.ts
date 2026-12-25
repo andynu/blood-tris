@@ -11,7 +11,13 @@ function findElement(id: string): HTMLElement {
 
 export type Message = "ready" | "paused" | "over"
 
-export function createPanels() {
+export function createPanels({ onSoundButton }: { onSoundButton: () => void }) {
+  const soundButton = findElement("sound-button")
+  soundButton.addEventListener("click", event => {
+    onSoundButton()
+    // After a mouse click, give the space bar back to the game. A key press has no detail.
+    if (event.detail > 0) soundButton.blur()
+  })
   const score = findElement("score")
   const clearedRows = findElement("cleared-rows")
   const level = findElement("level")
@@ -33,6 +39,10 @@ export function createPanels() {
       write(clearedRows, wholeNumber.format(status.clearedRows))
       write(level, wholeNumber.format(status.level))
       write(finalScore, wholeNumber.format(status.score))
+    },
+    showMuted(muted: boolean) {
+      soundButton.setAttribute("aria-pressed", String(!muted))
+      write(soundButton, muted ? "sound off" : "sound on")
     },
     showMessage(shown: Message | undefined) {
       for (const [name, element] of Object.entries(messages)) element.hidden = name !== shown

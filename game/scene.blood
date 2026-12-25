@@ -22,9 +22,33 @@ pub struct Point { pub x: f32, pub y: f32 }
 
 @repr(C)
 pub struct Scene {
+    pub goo_seconds: f32,
+    pub board_dip: f32,
     pub falling_centre: Point,
+    /// Cells, and the middle of the bottom edge, measured from `falling_centre`.
     pub falling_cells: [Point; 4],
+    pub falling_feet: Point,
+    pub falling_height: f32,
+    pub falling_lean: f32,
+    pub falling_stretch: f32,
+    pub falling_twist: f32,
+    pub falling_jiggle: f32,
     pub falling_visible: f32,
+    pub merge_active: [f32; 2],
+    pub merge_cells: [Point; 8],
+    pub merge_feet: [Point; 2],
+    pub merge_stretch: [f32; 2],
+    pub merge_neck_width: [f32; 2],
+    pub merge_settled: [f32; 2],
+    pub merge_contact_faces: [f32; 8],
+    pub ring_centre: [Point; 3],
+    pub ring_radius: [f32; 3],
+    pub ring_brightness: [f32; 3],
+    /// Middle of the column, top and bottom of each streak. Unused ones have no brightness.
+    pub streak_column: [f32; 4],
+    pub streak_top: [f32; 4],
+    pub streak_bottom: [f32; 4],
+    pub streak_brightness: f32,
     pub ghost_visible: f32,
     pub ghost_cells: [Point; 4],
     pub preview_kinds: [f32; 5],
@@ -57,14 +81,87 @@ fn cells_around(piece: Piece, centre: Point) -> [Point; 4] {
     around
 }
 
-fn draw_falling_piece(game: Game, mut scene: Scene) {
+/// The extent of some cells, edges included.
+@derive(Copy)
+struct Outline { left: f32, right: f32, top: f32, bottom: f32 }
+
+fn outline_of(cells: [Point; 4]) -> Outline {
+    let outline = Outline {
+        left: cells[0].x - 0.5, right: cells[0].x + 0.5, top: cells[0].y - 0.5, bottom: cells[0].y + 0.5,
+    }
+    for cell in cells {
+        outline = Outline {
+            left: std.f32.min(outline.left, cell.x - 0.5), right: std.f32.max(outline.right, cell.x + 0.5),
+            top: std.f32.min(outline.top, cell.y - 0.5), bottom: std.f32.max(outline.bottom, cell.y + 0.5),
+        }
+    }
+    outline
+}
+
+fn feet_of(outline: Outline) -> Point {
+    Point { x: (outline.left + outline.right) * 0.5, y: outline.bottom }
+}
+
+fn draw_falling_piece(game: Game, goo: Goo, mut scene: Scene) {
     let visible: f32 = if game.phase == .Over { 0.0 } else { 1.0 }
     let landing = game.landing_piece()
+    let centre = turning_centre(game.falling)
     scene.falling_visible = visible
     scene.ghost_visible = if landing.row == game.falling.row { 0.0 } else { visible }
-    scene.falling_centre = turning_centre(game.falling)
-    scene.falling_cells = cells_around(game.falling, scene.falling_centre)
     scene.ghost_cells = cells_around(landing, Point { x: 0.0, y: 0.0 })
+
+    scene.falling_centre = Point {
+        x: centre.x + goo.glide_across.position, y: centre.y + goo.glide_down.position,
+    }
+    scene.falling_cells = cells_around(game.falling, centre)
+    let outline = outline_of(scene.falling_cells)
+    scene.falling_feet = feet_of(outline)
+    scene.falling_height = outline.bottom - outline.top
+    scene.falling_lean = goo.lean.position
+    scene.falling_stretch = goo.stretch.position
+    scene.falling_twist = goo.twist.position
+    scene.falling_jiggle = goo.jiggle
+}
+
+fn draw_impacts(goo: Goo, mut scene: Scene) {
+    let origin = Point { x: 0.0, y: 0.0 }
+    scene.board_dip = goo.dip.position
+    for i in 0..MERGE_CAPACITY {
+        let merge = goo.merges[i]
+        scene.merge_active[i] = if merge.active { 1.0 } else { 0.0 }
+        if !merge.active { continue }
+        let cells = cells_around(merge.piece, origin)
+        for cell in 0..CELLS_PER_PIECE {
+            scene.merge_cells[i * CELLS_PER_PIECE + cell] = cells[cell]
+            scene.merge_contact_faces[i * CELLS_PER_PIECE + cell] = merge.contact_faces[cell].to_f32()
+        }
+        scene.merge_feet[i] = feet_of(outline_of(cells))
+        scene.merge_stretch[i] = merge.stretch.position
+        scene.merge_neck_width[i] = merge.neck_width()
+        scene.merge_settled[i] = merge.settled()
+    }
+    for i in 0..RING_CAPACITY {
+        scene.ring_centre[i] = goo.rings[i].centre
+        scene.ring_radius[i] = goo.rings[i].radius()
+        scene.ring_brightness[i] = goo.rings[i].brightness()
+    }
+    draw_streaks(goo.streaks, mut scene)
+}
+
+/// One streak above each column the dropped piece covers, down to its top cell there.
+fn draw_streaks(streaks: Streaks, mut scene: Scene) {
+    scene.streak_brightness = streaks.brightness()
+    if !streaks.active { return }
+    let cells = cells_around(streaks.piece, Point { x: 0.0, y: 0.0 })
+    for i in 0..CELLS_PER_PIECE {
+        let highest = cells[i].y
+        for cell in cells {
+            if cell.x == cells[i].x { highest = std.f32.min(highest, cell.y) }
+        }
+        scene.streak_column[i] = cells[i].x
+        scene.streak_top[i] = std.f32.max(highest - 0.5 - streaks.distance.to_f32(), 0.0)
+        scene.streak_bottom[i] = highest - 0.5
+    }
 }
 
 /// Preview cells are measured from the middle of the piece's own outline.
@@ -74,34 +171,41 @@ fn draw_previews(game: Game, mut scene: Scene) {
         scene.preview_kinds[preview] = kind.to_f32()
         if kind == EMPTY { continue }
         let cells = cells_around(Piece { kind, ..Piece.default() }, Point { x: 0.0, y: 0.0 })
-        let lowest = cells[0]
-        let highest = cells[0]
-        for cell in cells {
-            lowest = Point { x: std.f32.min(lowest.x, cell.x), y: std.f32.min(lowest.y, cell.y) }
-            highest = Point { x: std.f32.max(highest.x, cell.x), y: std.f32.max(highest.y, cell.y) }
-        }
+        let outline = outline_of(cells)
         for i in 0..CELLS_PER_PIECE {
             scene.preview_cells[preview * CELLS_PER_PIECE + i] = Point {
-                x: cells[i].x - (lowest.x + highest.x) * 0.5,
-                y: cells[i].y - (lowest.y + highest.y) * 0.5,
+                x: cells[i].x - (outline.left + outline.right) * 0.5,
+                y: cells[i].y - (outline.top + outline.bottom) * 0.5,
             }
         }
     }
 }
 
-/// One texel for each cell of each strip: red holds the kind.
-fn draw_stack(game: Game, mut scene: Scene, mut stack_texels: [u8], mut strip_lookup: [u8]) {
+/// One texel for each cell of each strip. Red holds the kind, green the wetness,
+/// and blue is 1 + the number of the merge a cell is still part of, or 0.
+fn draw_stack(game: Game, goo: Goo, mut scene: Scene, mut stack_texels: [u8], mut strip_lookup: [u8]) {
     scene.strip_count = ROWS.to_f32()
     for row in 0..=ROWS { scene.strip_edges[row.to_u64()] = (row - HIDDEN_ROWS).to_f32() }
     for i in 0..CELL_COUNT {
         stack_texels[i * BYTES_PER_TEXEL] = game.cells[i]
-        stack_texels[i * BYTES_PER_TEXEL + 1] = 0
+        stack_texels[i * BYTES_PER_TEXEL + 1] = (goo.wetness[i] * 255.0).to_u8()
+        stack_texels[i * BYTES_PER_TEXEL + 2] = 0
+    }
+    for i in 0..MERGE_CAPACITY {
+        if !goo.merges[i].active { continue }
+        for cell in piece_cells(goo.merges[i].piece) {
+            stack_texels[cell_index(cell.row, cell.column) * BYTES_PER_TEXEL + 2] = i.to_u8() + 1
+        }
     }
     for i in 0..STRIP_LOOKUP_LENGTH { strip_lookup[i] = (i / STRIP_LOOKUP_PER_CELL).to_u8() }
 }
 
-pub fn draw_scene(game: Game, mut scene: Scene, mut stack_texels: [u8], mut strip_lookup: [u8]) {
-    draw_falling_piece(game, mut scene)
+pub fn draw_scene(
+    game: Game, goo: Goo, mut scene: Scene, mut stack_texels: [u8], mut strip_lookup: [u8],
+) {
+    scene.goo_seconds = goo.age_ms * 0.001
+    draw_falling_piece(game, goo, mut scene)
+    draw_impacts(goo, mut scene)
     draw_previews(game, mut scene)
-    draw_stack(game, mut scene, mut stack_texels, mut strip_lookup)
+    draw_stack(game, goo, mut scene, mut stack_texels, mut strip_lookup)
 }

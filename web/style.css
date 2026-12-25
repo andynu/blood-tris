@@ -55,6 +55,21 @@ body {
 }
 .title { left: calc(1 * var(--cell)); top: calc(.5 * var(--cell)); color: var(--red); }
 
+#sound-button {
+  position: absolute;
+  right: calc(.9 * var(--cell));
+  top: calc(.55 * var(--cell));
+  padding: 0 .4ch;
+  border: 0;
+  background: none;
+  color: var(--body-ink);
+  font: inherit;
+  font-size: .93em;
+  cursor: pointer;
+}
+#sound-button:hover { color: #fff; }
+#sound-button:focus-visible { outline: 1px solid var(--bright-red); outline-offset: 3px; }
+
 .hold-panel { left: calc(1 * var(--cell)); top: calc(2.4 * var(--cell)); }
 .next-panel { left: calc(20 * var(--cell)); top: calc(2.4 * var(--cell)); }
 .panel h2 { font-size: 1em; color: var(--body-ink); }

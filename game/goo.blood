@@ -1,0 +1,389 @@
+/// The gelatin: how pieces wobble, splat and set. All of it is for show.
+///
+/// `Goo` reads the game and its events and never writes to them, so nothing
+/// here can move a cell. Every wobble runs down to exactly zero, which puts the
+/// drawing back on the grid.
+namespace bloodtris
+
+/// A weight on a spring.
+@repr(C)
+@derive(Copy, Default)
+pub struct Spring { pub position: f32, pub velocity: f32 }
+
+const STEP_SECONDS: f32 = 0.005
+const TWO_PI: f32 = 6.2831855
+/// Below this, a spring counts as still.
+const STILL: f32 = 0.0004
+
+/// Pull the weight toward zero. A `damping` of 1 stops without overshooting; less than 1 rings.
+fn Spring.settle(mut spring: Spring, frequency_hz: f32, damping: f32) {
+    let stiffness = TWO_PI * frequency_hz
+    let pull = -stiffness * stiffness * spring.position - 2.0 * damping * stiffness * spring.velocity
+    spring.velocity += pull * STEP_SECONDS
+    spring.position += spring.velocity * STEP_SECONDS
+    if std.f32.abs(spring.position) < STILL && std.f32.abs(spring.velocity) < STILL * stiffness {
+        spring = Spring.default()
+    }
+}
+
+fn Spring.limit(mut spring: Spring, furthest: f32) {
+    spring.position = std.f32.clamp(spring.position, -furthest, furthest)
+}
+
+/// Rises from 0 to 1 as `value` goes from `start` to `end`, gently at both ends.
+fn smooth_rise(start: f32, end: f32, value: f32) -> f32 {
+    let progress = std.f32.clamp((value - start) / (end - start), 0.0, 1.0)
+    progress * progress * (3.0f32 - 2.0 * progress)
+}
+
+// ---- tuning ----
+
+/// The drawn piece glides to its new cell instead of jumping.
+const GLIDE_ACROSS_HZ: f32 = 13.0
+const GLIDE_DOWN_HZ: f32 = 9.0
+const LONGEST_GLIDE: f32 = 1.0
+
+const LEAN_HZ: f32 = 5.2
+const LEAN_DAMPING: f32 = 0.16
+const LEAN_KICK: f32 = 6.5
+const LARGEST_LEAN: f32 = 0.34
+
+const STRETCH_HZ: f32 = 5.8
+const STRETCH_DAMPING: f32 = 0.17
+const FALL_STRETCH_KICK: f32 = 0.9
+const LANDING_SQUASH_KICK: f32 = 5.0
+const SPAWN_STRETCH: f32 = -0.16
+const LARGEST_STRETCH: f32 = 0.24
+
+const TWIST_HZ: f32 = 6.5
+const TWIST_DAMPING: f32 = 0.24
+/// How far back a turned piece starts, in radians.
+const TWIST_START: f32 = 0.52
+
+/// Ripples on the surface: each knock adds to them, and they fade.
+const JIGGLE_PER_KNOCK: f32 = 0.45
+const JIGGLE_FADE_MS: f32 = 340.0
+
+const DRYING_MS: f32 = 1100.0
+/// How wet a landing leaves the cells it touches.
+const SOAKED_WETNESS: f32 = 0.5
+
+const MERGE_MS: f32 = 420.0
+const MERGE_FLOW_MS: f32 = 70.0
+const MERGE_SETTING_STARTS_MS: f32 = 190.0
+const LARGEST_NECK: f32 = 0.52
+const HARD_DROP_IMPACT: f32 = 1.0
+const SOFT_LANDING_IMPACT: f32 = 0.55
+const MERGE_SQUASH_KICK: f32 = 8.0
+
+const RING_MS: f32 = 520.0
+const RING_START_RADIUS: f32 = 0.7
+const RING_TRAVEL: f32 = 3.6
+const RING_TRAVEL_MS: f32 = 150.0
+const RING_FADE_MS: f32 = 130.0
+
+const STREAK_FADE_MS: f32 = 85.0
+const SHORTEST_STREAK: i32 = 2
+
+const DIP_HZ: f32 = 6.0
+const DIP_DAMPING: f32 = 0.30
+const DIP_KICK: f32 = 3.2
+
+// ---- state ----
+
+pub const MERGE_CAPACITY: u64 = 2
+pub const RING_CAPACITY: u64 = 3
+
+/// Faces of a cell, as bits.
+pub const FACE_ABOVE: u32 = 1
+pub const FACE_RIGHT: u32 = 2
+pub const FACE_BELOW: u32 = 4
+pub const FACE_LEFT: u32 = 8
+
+/// A piece that has just locked and is still flowing into the stack.
+@repr(C)
+@derive(Copy)
+pub struct Merge {
+    pub active: bool,
+    pub piece: Piece,
+    /// For each cell, the faces that touch the older stack.
+    pub contact_faces: [u32; 4],
+    pub age_ms: f32,
+    pub impact: f32,
+    pub stretch: Spring,
+}
+
+/// A shockwave spreading from an impact.
+@repr(C)
+@derive(Copy)
+pub struct Ring { pub active: bool, pub centre: Point, pub age_ms: f32, pub strength: f32 }
+
+/// The blur left behind by a hard drop.
+@repr(C)
+@derive(Copy)
+pub struct Streaks { pub active: bool, pub piece: Piece, pub distance: i32, pub age_ms: f32 }
+
+@repr(C)
+pub struct Goo {
+    /// No wobble, splashes or flashes, for people who ask for reduced motion.
+    pub calm: bool,
+    pub age_ms: f32,
+    pub last_falling: Piece,
+    pub glide_across: Spring,
+    pub glide_down: Spring,
+    pub lean: Spring,
+    pub stretch: Spring,
+    pub twist: Spring,
+    pub jiggle: f32,
+    /// How fresh each cell is: 1 when it locks, 0 when dry.
+    pub wetness: [f32; 240],
+    pub merges: [Merge; 2],
+    pub rings: [Ring; 3],
+    pub streaks: Streaks,
+    /// The whole board gives a little under a hard drop.
+    pub dip: Spring,
+}
+
+pub fn Goo.new(game: Game, calm: bool) -> Goo {
+    let no_piece = Piece.default()
+    let no_merge = Merge {
+        active: false, piece: no_piece, contact_faces: [0; 4], age_ms: 0.0, impact: 0.0,
+        stretch: Spring.default(),
+    }
+    let no_ring = Ring { active: false, centre: Point { x: 0.0, y: 0.0 }, age_ms: 0.0, strength: 0.0 }
+    Goo {
+        calm, age_ms: 0.0, last_falling: game.falling, glide_across: Spring.default(),
+        glide_down: Spring.default(), lean: Spring.default(), stretch: Spring.default(),
+        twist: Spring.default(), jiggle: 0.0, wetness: [0.0; 240], merges: [no_merge; 2],
+        rings: [no_ring; 3], streaks: Streaks { active: false, piece: no_piece, distance: 0, age_ms: 0.0 },
+        dip: Spring.default(),
+    }
+}
+
+// ---- reacting to the game ----
+
+fn knock(mut goo: Goo) {
+    goo.jiggle = std.f32.min(goo.jiggle + JIGGLE_PER_KNOCK, 1.0)
+}
+
+/// A fresh piece starts at its own cells, squashed as if it had just been squeezed out.
+fn greet_piece(mut goo: Goo, piece: Piece) {
+    goo.glide_across = Spring.default()
+    goo.glide_down = Spring.default()
+    goo.lean = Spring.default()
+    goo.twist = Spring.default()
+    goo.stretch = Spring { position: if goo.calm { 0.0 } else { SPAWN_STRETCH }, velocity: 0.0 }
+    goo.jiggle = 0.0
+    goo.last_falling = piece
+}
+
+/// Leave the drawing where it was and let the springs carry it to the new cells.
+fn follow_piece(mut goo: Goo, piece: Piece) {
+    let rows_moved = (piece.row - goo.last_falling.row).to_f32()
+    let columns_moved = (piece.column - goo.last_falling.column).to_f32()
+    goo.last_falling = piece
+    if goo.calm { return }
+    goo.glide_across.position -= columns_moved
+    goo.glide_down.position -= rows_moved
+    goo.glide_across.limit(LONGEST_GLIDE)
+    goo.glide_down.limit(LONGEST_GLIDE)
+    goo.lean.velocity -= columns_moved * LEAN_KICK
+    // At the top speeds a piece falls many rows in a step. One row's kick is plenty.
+    goo.stretch.velocity += std.f32.clamp(rows_moved, -1.0, 1.0) * FALL_STRETCH_KICK
+}
+
+/// The cells above, right, below and left, in the order of the face bits.
+fn cells_beside(cell: Cell) -> [Cell; 4] {
+    [
+        Cell { row: cell.row - 1, column: cell.column },
+        Cell { row: cell.row, column: cell.column + 1 },
+        Cell { row: cell.row + 1, column: cell.column },
+        Cell { row: cell.row, column: cell.column - 1 },
+    ]
+}
+
+/// The faces of each cell that rest against cells the piece did not bring with it.
+pub fn faces_touching_stack(game: Game, piece: Piece) -> [u32; 4] {
+    let cells = piece_cells(piece)
+    let contact_faces: [u32; 4] = [0; 4]
+    for i in 0..CELLS_PER_PIECE {
+        let beside = cells_beside(cells[i])
+        for face in 0..4u64 {
+            let neighbor = beside[face]
+            let own_cell = cells.any({ cell => cell == neighbor })
+            if !own_cell && game.kind_at(neighbor.row, neighbor.column) != EMPTY {
+                contact_faces[i] |= 1u32 << face.to_u32()
+            }
+        }
+    }
+    contact_faces
+}
+
+/// A locked piece is fresh all over, and some of it soaks into the cells it touches.
+fn wet_cells(mut goo: Goo, piece: Piece) {
+    let cells = piece_cells(piece)
+    for cell in cells {
+        for neighbor in cells_beside(cell) {
+            if !is_inside(neighbor.row, neighbor.column) { continue }
+            let index = cell_index(neighbor.row, neighbor.column)
+            goo.wetness[index] = std.f32.max(goo.wetness[index], SOAKED_WETNESS)
+        }
+    }
+    for cell in cells { goo.wetness[cell_index(cell.row, cell.column)] = 1.0 }
+}
+
+fn begin_merge(mut goo: Goo, game: Game, piece: Piece, impact: f32) {
+    // Reuse a finished slot, or else the oldest.
+    let slot: u64 = 0
+    for i in 1..MERGE_CAPACITY {
+        if !goo.merges[slot].active { break }
+        if !goo.merges[i].active || goo.merges[i].age_ms > goo.merges[slot].age_ms { slot = i }
+    }
+    goo.merges[slot] = Merge {
+        active: true, piece, contact_faces: faces_touching_stack(game, piece), age_ms: 0.0, impact,
+        stretch: Spring { position: goo.stretch.position, velocity: -impact * MERGE_SQUASH_KICK },
+    }
+}
+
+fn begin_ring(mut goo: Goo, centre: Point, strength: f32) {
+    let slot: u64 = 0
+    for i in 1..RING_CAPACITY {
+        if !goo.rings[slot].active { break }
+        if !goo.rings[i].active || goo.rings[i].age_ms > goo.rings[slot].age_ms { slot = i }
+    }
+    goo.rings[slot] = Ring { active: true, centre, age_ms: 0.0, strength }
+}
+
+/// Wetness belongs to cells, so it comes down with the rows above a clear.
+fn drop_wetness(mut goo: Goo, row_mask: u32) {
+    let target_row = ROWS - 1
+    for distance_from_floor in 0..ROWS {
+        let source_row = ROWS - 1 - distance_from_floor
+        if row_mask & row_bit(source_row) != 0 { continue }
+        for column in 0..COLUMNS {
+            goo.wetness[cell_index(target_row, column)] = goo.wetness[cell_index(source_row, column)]
+        }
+        target_row -= 1
+    }
+    for row in 0..=target_row {
+        for column in 0..COLUMNS { goo.wetness[cell_index(row, column)] = 0.0 }
+    }
+}
+
+/// Middle of a piece's four cells, on the visible board.
+fn middle_of_cells(piece: Piece) -> Point {
+    let sum = Point { x: 0.0, y: 0.0 }
+    for cell in piece_cells(piece) {
+        let centre = cell_centre(cell)
+        sum = Point { x: sum.x + centre.x, y: sum.y + centre.y }
+    }
+    Point { x: sum.x * 0.25, y: sum.y * 0.25 }
+}
+
+fn react(mut goo: Goo, game: Game, event: Event, hard_dropped: bool) {
+    match event {
+        .Rotated { direction } => {
+            knock(mut goo)
+            goo.twist.position = -direction.to_f32() * TWIST_START
+            goo.twist.velocity = 0.0
+        }
+        .Shifted { .. } => knock(mut goo)
+        .Landed { .. } => {
+            knock(mut goo)
+            goo.stretch.velocity -= LANDING_SQUASH_KICK
+        }
+        .HardDropped { piece, distance } => {
+            goo.dip.velocity += DIP_KICK
+            if distance >= SHORTEST_STREAK {
+                goo.streaks = Streaks { active: true, piece, distance, age_ms: 0.0 }
+            }
+        }
+        .Locked { piece } => {
+            let impact = if hard_dropped { HARD_DROP_IMPACT } else { SOFT_LANDING_IMPACT }
+            begin_merge(mut goo, game, piece, impact)
+            begin_ring(mut goo, middle_of_cells(piece), impact)
+        }
+        .Cleared { .. } => {
+            // The rows under a merging piece are moving, so let it set at once.
+            for merge in mut goo.merges { merge.active = false }
+        }
+        _ => {}
+    }
+}
+
+// ---- time ----
+
+fn advance_piece(mut goo: Goo) {
+    goo.glide_across.settle(GLIDE_ACROSS_HZ, 1.0)
+    goo.glide_down.settle(GLIDE_DOWN_HZ, 1.0)
+    goo.lean.settle(LEAN_HZ, LEAN_DAMPING)
+    goo.lean.limit(LARGEST_LEAN)
+    goo.stretch.settle(STRETCH_HZ, STRETCH_DAMPING)
+    goo.stretch.limit(LARGEST_STRETCH)
+    goo.twist.settle(TWIST_HZ, TWIST_DAMPING)
+    goo.dip.settle(DIP_HZ, DIP_DAMPING)
+    goo.jiggle -= goo.jiggle * STEP_MS.to_f32() / JIGGLE_FADE_MS
+    if goo.jiggle < 0.004 { goo.jiggle = 0.0 }
+}
+
+fn advance_impacts(mut goo: Goo) {
+    let step_ms = STEP_MS.to_f32()
+    for merge in mut goo.merges {
+        if !merge.active { continue }
+        merge.age_ms += step_ms
+        merge.stretch.settle(STRETCH_HZ, STRETCH_DAMPING)
+        merge.stretch.limit(LARGEST_STRETCH)
+        if merge.age_ms >= MERGE_MS { merge.active = false }
+    }
+    for ring in mut goo.rings {
+        ring.age_ms += step_ms
+        if ring.age_ms >= RING_MS { ring.active = false }
+    }
+    goo.streaks.age_ms += step_ms
+    if goo.streaks.age_ms >= STREAK_FADE_MS * 5.0 { goo.streaks.active = false }
+    for i in 0..CELL_COUNT { goo.wetness[i] = std.f32.max(goo.wetness[i] - step_ms / DRYING_MS, 0.0) }
+}
+
+/// Follow the game through one step. Events from `first_new_event` on are news.
+pub fn Goo.advance(mut goo: Goo, game: Game, first_new_event: u64) {
+    if game.phase == .Paused { return }
+    goo.age_ms += STEP_MS.to_f32()
+    let spawned = false
+    let hard_dropped = false
+    for i in first_new_event..game.event_count {
+        let event = game.events[i]
+        if event is .HardDropped { .. } { hard_dropped = true }
+        if event is .Locked { piece } { wet_cells(mut goo, piece) }
+        if event is .Cleared { row_mask, .. } { drop_wetness(mut goo, row_mask) }
+        if event is .Spawned { .. } { spawned = true }
+        if !goo.calm { react(mut goo, game, event, hard_dropped) }
+    }
+    if spawned { greet_piece(mut goo, game.falling) } else { follow_piece(mut goo, game.falling) }
+    advance_piece(mut goo)
+    advance_impacts(mut goo)
+}
+
+// ---- what a merge looks like at its age ----
+
+/// Width of the necks between piece and stack: quickly out, then slowly back.
+pub fn Merge.neck_width(merge: Merge) -> f32 {
+    let flowing = smooth_rise(0.0, MERGE_FLOW_MS, merge.age_ms)
+    let setting = smooth_rise(MERGE_SETTING_STARTS_MS, MERGE_MS, merge.age_ms)
+    LARGEST_NECK * (0.55f32 + 0.45 * merge.impact) * flowing * (1.0f32 - setting)
+}
+
+/// 0 while the piece is still its own body, 1 once it is part of the stack.
+pub fn Merge.settled(merge: Merge) -> f32 { smooth_rise(MERGE_SETTING_STARTS_MS, MERGE_MS, merge.age_ms) }
+
+pub fn Streaks.brightness(streaks: Streaks) -> f32 {
+    if streaks.active { std.f32.exp(-streaks.age_ms / STREAK_FADE_MS) } else { 0.0 }
+}
+
+pub fn Ring.radius(ring: Ring) -> f32 {
+    RING_START_RADIUS + RING_TRAVEL * (1.0f32 - std.f32.exp(-ring.age_ms / RING_TRAVEL_MS))
+}
+
+pub fn Ring.brightness(ring: Ring) -> f32 {
+    if !ring.active { return 0.0 }
+    ring.strength * std.f32.exp(-ring.age_ms / RING_FADE_MS)
+}

@@ -5,12 +5,14 @@ import { type Command, listenToKeyboard } from "./keyboard.ts"
 import { fitCellSize, PREVIEW_STRENGTHS, USED_HOLD_STRENGTH } from "./layout.ts"
 import { createPanels, type Message } from "./panels.ts"
 import { createPrinter } from "./printer.ts"
+import { createSound } from "./sound.ts"
 
 /** After a stall, carry on from where the game was instead of racing to catch up. */
 const LONGEST_FRAME_MS = 100
 const FRAME_TIMES_KEPT = 600
 
 const options = new URLSearchParams(location.search)
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)")
 
 function newSeed(): number {
   const chosen = Number(options.get("seed"))
@@ -18,7 +20,8 @@ function newSeed(): number {
 }
 
 function runGame(engine: Engine, stage: HTMLElement, canvas: HTMLCanvasElement) {
-  const panels = createPanels()
+  const sound = createSound()
+  const panels = createPanels({ onSoundButton: toggleMuted })
   const printer = createPrinter(canvas)
   const keyboard = listenToKeyboard(obey)
 
@@ -37,8 +40,15 @@ function runGame(engine: Engine, stage: HTMLElement, canvas: HTMLCanvasElement) 
     frameTimes: () => ({ between: timesBetweenFrames, working: timesWorking }),
   }
 
+  function toggleMuted() {
+    sound.setMuted(!sound.isMuted())
+    panels.showMuted(sound.isMuted())
+  }
+
   function obey(command: Command) {
+    sound.wake()
     const { phase } = engine.status()
+    if (command === "mute") toggleMuted()
     if (command === "start") {
       if (waitingToStart) waitingToStart = false
       else if (phase === "over") restart()
@@ -48,7 +58,7 @@ function runGame(engine: Engine, stage: HTMLElement, canvas: HTMLCanvasElement) 
   }
 
   function restart() {
-    engine.start(newSeed())
+    engine.start(newSeed(), reducedMotion.matches)
     keyboard.releaseAll()
     unspentMs = 0
   }
@@ -62,7 +72,7 @@ function runGame(engine: Engine, stage: HTMLElement, canvas: HTMLCanvasElement) 
 
   function draw() {
     const status = engine.status()
-    engine.takeEvents()
+    sound.play(engine.takeEvents())
     const strengths = [...PREVIEW_STRENGTHS]
     if (status.holdUsed) strengths[0] = USED_HOLD_STRENGTH
     printer.print(engine.draw(), strengths)
@@ -102,12 +112,14 @@ function runGame(engine: Engine, stage: HTMLElement, canvas: HTMLCanvasElement) 
     if (!waitingToStart && !clock.frozen && engine.status().phase === "playing") engine.togglePause()
   }
 
-  engine.start(newSeed())
+  engine.start(newSeed(), reducedMotion.matches)
+  reducedMotion.addEventListener("change", () => engine.setCalm(reducedMotion.matches))
   addEventListener("resize", resize)
   addEventListener("blur", pauseWhenAway)
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) pauseWhenAway()
   })
+  panels.showMuted(sound.isMuted())
   resize()
   requestAnimationFrame(runFrame)
 
