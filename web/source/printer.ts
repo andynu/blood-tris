@@ -1,5 +1,7 @@
 // Draws a picture from the engine onto the canvas, as ink dots.
-import { COLUMNS, type Picture, SCENE_FIELDS, STRIP_CAPACITY, STRIP_LOOKUP_LENGTH } from "./engine.ts"
+import {
+  COLUMNS, MASS_COLUMNS, MASS_ROWS, type Picture, SCENE_FIELDS, STRIP_CAPACITY, STRIP_LOOKUP_LENGTH,
+} from "./engine.ts"
 import { DOT_PITCH, PREVIEW_CENTRES, STAGE_COLUMNS, STAGE_ROWS } from "./layout.ts"
 import { COVER_VERTEX_SHADER, INK_FRAGMENT_SHADER, PRINT_FRAGMENT_SHADER } from "./shaders.ts"
 
@@ -40,7 +42,7 @@ function createTexture(gl: WebGL2RenderingContext): WebGLTexture {
   return texture
 }
 
-const TEXTURE_UNITS = { stack: 0, stripLookup: 1, ink: 2 }
+const TEXTURE_UNITS = { stack: 0, stripLookup: 1, ink: 2, spray: 3 }
 
 export type Printer = ReturnType<typeof createPrinter>
 
@@ -55,11 +57,17 @@ export function createPrinter(canvas: HTMLCanvasElement) {
   const printUniform = (name: string) => gl.getUniformLocation(printProgram, name)
   const sceneUniforms = SCENE_FIELDS.map(field => ({ ...field, location: inkUniform(field.name) }))
   const previewStrength = inkUniform("preview_strength")
+  const hasSpray = inkUniform("has_spray")
 
   const stackTexture = createTexture(gl)
   gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8UI, COLUMNS, STRIP_CAPACITY)
   const stripLookupTexture = createTexture(gl)
   gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R8UI, STRIP_LOOKUP_LENGTH, 1)
+  // Half floats can be blended between texels everywhere; full floats cannot.
+  const sprayTexture = createTexture(gl)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+  gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R16F, MASS_COLUMNS, MASS_ROWS)
   const inkTexture = createTexture(gl)
   const inkFramebuffer = gl.createFramebuffer()
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
@@ -67,6 +75,7 @@ export function createPrinter(canvas: HTMLCanvasElement) {
   gl.useProgram(inkProgram)
   gl.uniform1i(inkUniform("stack_texture"), TEXTURE_UNITS.stack)
   gl.uniform1i(inkUniform("strip_lookup"), TEXTURE_UNITS.stripLookup)
+  gl.uniform1i(inkUniform("spray_texture"), TEXTURE_UNITS.spray)
   gl.uniform2fv(inkUniform("preview_centres"), PREVIEW_CENTRES.flat())
   gl.useProgram(printProgram)
   gl.uniform1i(printUniform("ink_texture"), TEXTURE_UNITS.ink)
@@ -109,8 +118,13 @@ export function createPrinter(canvas: HTMLCanvasElement) {
       gl.texSubImage2D(
         gl.TEXTURE_2D, 0, 0, 0, STRIP_LOOKUP_LENGTH, 1, gl.RED_INTEGER, gl.UNSIGNED_BYTE, picture.stripLookup,
       )
+      bindTexture(TEXTURE_UNITS.spray, sprayTexture)
+      if (picture.dropletCount > 0) {
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, MASS_COLUMNS, MASS_ROWS, gl.RED, gl.FLOAT, picture.sprayMass)
+      }
 
       gl.useProgram(inkProgram)
+      gl.uniform1i(hasSpray, Number(picture.dropletCount > 0))
       gl.uniform1fv(previewStrength, previewStrengths)
       let offset = 0
       for (const { type, count, location } of sceneUniforms) {

@@ -269,6 +269,9 @@ pub fn draw_scene(
     game: Game, goo: Goo, mut scene: Scene, mut stack_texels: [u8], mut strip_lookup: [u8],
 ) {
     scene.goo_seconds = goo.age_ms * 0.001
+    scene.star_centre = goo.star.centre
+    scene.star_brightness = goo.star_brightness()
+    scene.flood_level = goo.flood_level()
     draw_falling_piece(game, goo, mut scene)
     draw_impacts(goo, mut scene)
     draw_previews(game, mut scene)

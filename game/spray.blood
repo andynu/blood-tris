@@ -1,0 +1,289 @@
+/// Four rows at once burst into droplets that fly, fall, pool on the floor and
+/// run off its ends.
+///
+/// The fluid is adapted from site/airlock/ink.blood in
+/// https://github.com/anomalyco/blood (MIT License, Copyright (c) 2026 Anomaly,
+/// see THIRD-PARTY-LICENSE-blood.txt). That one floats in a fixed scene. This
+/// one adds gravity, a floor, and droplets that come and go.
+///
+/// It falls in front of the stack and knows nothing about blocks.
+namespace bloodtris
+
+/// The stage around the board, in cells. The same numbers are in web/source/layout.ts.
+const STAGE_ROWS: f32 = 23.0
+const BOARD_LEFT: f32 = 8.0
+const BOARD_TOP: f32 = 2.0
+
+pub const DROPLET_CAPACITY: u64 = 960
+const DROPLETS_PER_CELL: u64 = 24
+const DROPLET_COLUMNS_PER_CELL: u64 = 6
+
+/// The fluid's constants were tuned in units of about a pixel and frames of
+/// 1/60 s, so it keeps them. A cell is this many units wide.
+const UNITS_PER_CELL: f32 = 25.6
+const FRAMES_PER_UPDATE: f32 = 0.6
+/// Game steps between updates: 10 ms, or 0.6 of a frame.
+const STEPS_PER_UPDATE: u32 = 2
+
+/// How far apart two droplets still feel each other.
+const REACH: f32 = 11.5
+const RESTING_CROWDING: f32 = 2.68
+const PRESSURE_STRENGTH: f32 = 0.35
+const NEAR_PRESSURE_STRENGTH: f32 = 0.46
+const STICKINESS: f32 = 0.10
+const CLOSEST_SQUARED: f32 = 0.00001
+
+const GRAVITY: f32 = 0.50
+const AIR_DRAG: f32 = 0.008
+const FASTEST: f32 = 17.0
+const FLOOR_BOUNCE: f32 = 0.22
+const FLOOR_FRICTION: f32 = 0.10
+
+const BURST_OUTWARD: f32 = 7.5
+const BURST_UPWARD: f32 = 6.5
+const BURST_JITTER: f32 = 3.4
+
+/// Droplets sink through the floor when their time is up, so the pool drains.
+const SHORTEST_LIFE_MS: f32 = 750.0
+const LIFE_SPREAD_MS: f32 = 1000.0
+
+/// Neighbors are found through a grid one reach wide, with an empty border.
+const GRID_COLUMNS: u64 = 60
+const GRID_ROWS: u64 = 54
+const GRID_LENGTH: u64 = 3240
+
+/// The renderer reads the spray as a field of mass over the stage.
+pub const MASS_PER_CELL: u64 = 6
+pub const MASS_COLUMNS: u64 = 156
+pub const MASS_ROWS: u64 = 138
+pub const MASS_LENGTH: u64 = 21528
+/// Radius of one droplet's mass, in cells.
+const DROPLET_RADIUS: f32 = 0.40
+
+/// Position in units from the stage's top left corner, velocity in units a frame.
+@repr(C)
+@derive(Copy, Default)
+pub struct Droplet {
+    pub x: f32, pub y: f32,
+    pub velocity_x: f32, pub velocity_y: f32,
+    pressure: f32, near_pressure: f32,
+    push_x: f32, push_y: f32,
+    life_ms: f32,
+    /// One more than the index of the next droplet in the same grid cell, or 0.
+    next_in_cell: u32,
+}
+
+@repr(C)
+pub struct Spray {
+    pub droplet_count: u64,
+    pub steps_since_update: u32,
+    pub droplets: [Droplet; 960],
+}
+
+pub fn Spray.new() -> Spray {
+    Spray { droplet_count: 0, steps_since_update: 0, droplets: [Droplet.default(); 960] }
+}
+
+pub fn Spray.clear(mut spray: Spray) {
+    spray.droplet_count = 0
+    spray.steps_since_update = 0
+}
+
+// ---- bursting ----
+
+/// A number from -1 to 1 that depends only on its inputs.
+fn scatter(droplet: u64, purpose: u64) -> f32 {
+    (std.rand.splitmix_word(purpose, droplet) % 2001).to_f32() / 1000.0 - 1.0
+}
+
+/// Replace the cells of the cleared rows with droplets, thrown outward from
+/// `centre`, which is on the visible board.
+pub fn Spray.burst(mut spray: Spray, row_mask: u32, centre: Point) {
+    let centre_x = (centre.x + BOARD_LEFT) * UNITS_PER_CELL
+    let centre_y = (centre.y + BOARD_TOP) * UNITS_PER_CELL
+    for row in 0..ROWS {
+        if row_mask & row_bit(row) == 0 { continue }
+        for column in 0..COLUMNS {
+            for i in 0..DROPLETS_PER_CELL {
+                if spray.droplet_count >= DROPLET_CAPACITY { return }
+                let number = spray.droplet_count
+                let across = ((i % DROPLET_COLUMNS_PER_CELL).to_f32() + 0.5) / DROPLET_COLUMNS_PER_CELL.to_f32()
+                let down = ((i / DROPLET_COLUMNS_PER_CELL).to_f32() + 0.5) * DROPLET_COLUMNS_PER_CELL.to_f32()
+                    / DROPLETS_PER_CELL.to_f32()
+                let x = (column.to_f32() + across + BOARD_LEFT) * UNITS_PER_CELL + scatter(number, 1)
+                let y = ((row - HIDDEN_ROWS).to_f32() + down + BOARD_TOP) * UNITS_PER_CELL + scatter(number, 2)
+                let away_x = x - centre_x
+                let away_y = y - centre_y
+                let distance = std.f32.sqrt(away_x * away_x + away_y * away_y) + 1.0
+                spray.droplets[number] = Droplet {
+                    x, y,
+                    velocity_x: away_x / distance * BURST_OUTWARD + scatter(number, 3) * BURST_JITTER,
+                    velocity_y: away_y / distance * BURST_OUTWARD - BURST_UPWARD + scatter(number, 4) * BURST_JITTER,
+                    life_ms: SHORTEST_LIFE_MS + (scatter(number, 5) + 1.0) * 0.5 * LIFE_SPREAD_MS,
+                    ..Droplet.default()
+                }
+                spray.droplet_count += 1
+            }
+        }
+    }
+}
+
+// ---- the fluid ----
+
+/// Grid cell of a droplet. Whatever has left the stage counts in the outermost cells.
+fn grid_index(droplet: Droplet) -> u64 {
+    let column = std.f32.clamp(droplet.x / REACH, 0.0, (GRID_COLUMNS - 3).to_f32()).to_u64() + 1
+    let row = std.f32.clamp(droplet.y / REACH, 0.0, (GRID_ROWS - 3).to_f32()).to_u64() + 1
+    row * GRID_COLUMNS + column
+}
+
+fn sort_into_grid(mut droplets: [Droplet], mut grid: [u32]) {
+    for i in 0..droplets.len() {
+        let index = grid_index(droplets[i])
+        droplets[i].next_in_cell = grid[index]
+        grid[index] = i.to_u32() + 1
+    }
+}
+
+/// Visit each droplet within reach, with its closeness (1 touching, 0 at the edge) and distance.
+fn for_each_neighbor(
+    droplets: [Droplet], grid: [u32], droplet: Droplet, visit: (Droplet, f32, f32) -> (),
+) {
+    let first = grid_index(droplet) - GRID_COLUMNS - 1
+    for row in 0..3u64 {
+        for column in 0..3u64 {
+            let link = grid[first + GRID_COLUMNS * row + column]
+            while link != 0 {
+                let other = droplets[link.to_u64() - 1]
+                let apart_x = droplet.x - other.x
+                let apart_y = droplet.y - other.y
+                let distance_squared = apart_x * apart_x + apart_y * apart_y
+                if distance_squared < REACH * REACH && distance_squared > CLOSEST_SQUARED {
+                    let distance = std.f32.sqrt(distance_squared)
+                    visit(other, 1.0f32 - distance / REACH, distance)
+                }
+                link = other.next_in_cell
+            }
+        }
+    }
+}
+
+/// Double density relaxation. Where droplets are sparse the pressure is negative
+/// and draws them together; the short-range term keeps them from collapsing.
+fn measure_pressure(mut droplets: [Droplet], grid: [u32]) {
+    for i in 0..droplets.len() {
+        let crowding = 0.0f32
+        let near_crowding = 0.0f32
+        for_each_neighbor(droplets, grid, droplets[i]) { _, closeness, _ =>
+            crowding += closeness * closeness
+            near_crowding += closeness * closeness * closeness
+        }
+        droplets[i].pressure = (crowding - RESTING_CROWDING) * PRESSURE_STRENGTH
+        droplets[i].near_pressure = near_crowding * NEAR_PRESSURE_STRENGTH
+    }
+}
+
+fn measure_push(mut droplets: [Droplet], grid: [u32]) {
+    for i in 0..droplets.len() {
+        let droplet = droplets[i]
+        let push_x = 0.0f32
+        let push_y = 0.0f32
+        for_each_neighbor(droplets, grid, droplet) { other, closeness, distance =>
+            let pressure = droplet.pressure + other.pressure
+            let near_pressure = droplet.near_pressure + other.near_pressure
+            let push = closeness * (pressure + closeness * near_pressure) / distance
+            let drag = STICKINESS * closeness * closeness
+            push_x += (droplet.x - other.x) * push + (other.velocity_x - droplet.velocity_x) * drag
+            push_y += (droplet.y - other.y) * push + (other.velocity_y - droplet.velocity_y) * drag
+        }
+        droplets[i].push_x = push_x
+        droplets[i].push_y = push_y
+    }
+}
+
+fn move_droplet(mut droplet: Droplet) {
+    let keep = 1.0f32 - AIR_DRAG * FRAMES_PER_UPDATE
+    droplet.velocity_x = droplet.velocity_x * keep + droplet.push_x * FRAMES_PER_UPDATE
+    droplet.velocity_y = droplet.velocity_y * keep + (droplet.push_y + GRAVITY) * FRAMES_PER_UPDATE
+    droplet.velocity_x = std.f32.clamp(droplet.velocity_x, -FASTEST, FASTEST)
+    droplet.velocity_y = std.f32.clamp(droplet.velocity_y, -FASTEST, FASTEST)
+    let was_above_floor = droplet.y <= FLOOR_Y
+    droplet.x += droplet.velocity_x * FRAMES_PER_UPDATE
+    droplet.y += droplet.velocity_y * FRAMES_PER_UPDATE
+    droplet.life_ms -= STEP_MS.to_f32() * STEPS_PER_UPDATE.to_f32()
+
+    // The floor is only as wide as the board. Past its ends, droplets fall off the page.
+    let over_floor = droplet.x > FLOOR_LEFT && droplet.x < FLOOR_RIGHT
+    if over_floor && was_above_floor && droplet.y > FLOOR_Y && droplet.life_ms > 0.0 {
+        droplet.y = FLOOR_Y
+        droplet.velocity_y = -droplet.velocity_y * FLOOR_BOUNCE
+        droplet.velocity_x -= droplet.velocity_x * FLOOR_FRICTION
+    }
+}
+
+const FLOOR_Y: f32 = (BOARD_TOP + 20.0) * UNITS_PER_CELL
+const FLOOR_LEFT: f32 = (BOARD_LEFT - 0.1) * UNITS_PER_CELL
+const FLOOR_RIGHT: f32 = (BOARD_LEFT + 10.1) * UNITS_PER_CELL
+
+/// Drop those that have left through the bottom, filling each gap with the last droplet.
+fn remove_fallen(mut spray: Spray) {
+    let below_stage = (STAGE_ROWS + 1.0) * UNITS_PER_CELL
+    let i: u64 = 0
+    while i < spray.droplet_count {
+        if spray.droplets[i].y > below_stage {
+            spray.droplet_count -= 1
+            spray.droplets[i] = spray.droplets[spray.droplet_count]
+        } else {
+            i += 1
+        }
+    }
+}
+
+fn update(mut spray: Spray) {
+    let droplet_count = spray.droplet_count
+    let grid = [0u32; 3240]
+    sort_into_grid(mut spray.droplets[..droplet_count], mut grid)
+    measure_pressure(mut spray.droplets[..droplet_count], grid)
+    measure_push(mut spray.droplets[..droplet_count], grid)
+    for i in 0..droplet_count { move_droplet(mut spray.droplets[i]) }
+    remove_fallen(mut spray)
+}
+
+/// Advance by one game step. The fluid itself moves on every second one.
+pub fn Spray.advance(mut spray: Spray) {
+    if spray.droplet_count == 0 { return }
+    spray.steps_since_update += 1
+    if spray.steps_since_update < STEPS_PER_UPDATE { return }
+    spray.steps_since_update = 0
+    update(mut spray)
+}
+
+// ---- what it looks like ----
+
+/// Add up every droplet's mass at each point of the field.
+pub fn Spray.draw_mass(spray: Spray, mut mass: [f32]) {
+    for point in mut mass { point = 0.0 }
+    if mass.len() < MASS_LENGTH { return }
+    let points_per_unit = MASS_PER_CELL.to_f32() / UNITS_PER_CELL
+    let radius = DROPLET_RADIUS * MASS_PER_CELL.to_f32()
+    let last_column = (MASS_COLUMNS - 1).to_f32()
+    let last_row = (MASS_ROWS - 1).to_f32()
+    for i in 0..spray.droplet_count {
+        // Field points sit in the middle of their squares.
+        let x = spray.droplets[i].x * points_per_unit - 0.5
+        let y = spray.droplets[i].y * points_per_unit - 0.5
+        if x < -radius || x > last_column + radius || y < -radius || y > last_row + radius { continue }
+        let first_column = std.f32.clamp(x - radius, 0.0, last_column).to_u64()
+        let end_column = std.f32.clamp(x + radius, 0.0, last_column).to_u64()
+        let first_row = std.f32.clamp(y - radius, 0.0, last_row).to_u64()
+        let end_row = std.f32.clamp(y + radius, 0.0, last_row).to_u64()
+        for row in first_row..=end_row {
+            let apart_y = (row.to_f32() - y) / radius
+            for column in first_column..=end_column {
+                let apart_x = (column.to_f32() - x) / radius
+                let closeness = 1.0f32 - apart_x * apart_x - apart_y * apart_y
+                if closeness > 0.0 { mass[row * MASS_COLUMNS + column] += closeness * closeness * closeness }
+            }
+        }
+    }
+}

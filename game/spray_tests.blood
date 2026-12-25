@@ -1,0 +1,192 @@
+namespace bloodtris
+
+const FOUR_BOTTOM_ROWS: u32 = 15728640
+
+fn wait_spray_ms(mut spray: Spray, duration_ms: u32) {
+    for _ in 0..(duration_ms / STEP_MS) { spray.advance() }
+}
+
+fn fresh_burst() -> Spray {
+    let spray = Spray.new()
+    spray.burst(FOUR_BOTTOM_ROWS, Point { x: 5.0, y: 19.0 })
+    spray
+}
+
+test "four rows become droplets that start inside those rows" {
+    let spray = fresh_burst()
+    assert FOUR_BOTTOM_ROWS == (15u32 << 20)
+    assert spray.droplet_count == 960
+    for i in 0..spray.droplet_count {
+        let x = spray.droplets[i].x / UNITS_PER_CELL - BOARD_LEFT
+        let y = spray.droplets[i].y / UNITS_PER_CELL - BOARD_TOP
+        assert x > -0.1 && x < 10.1 && y > 15.9 && y < 20.1
+    }
+}
+
+test "a second burst before the first is gone does not overflow" {
+    let spray = fresh_burst()
+    wait_spray_ms(mut spray, 100)
+    spray.burst(FOUR_BOTTOM_ROWS, Point { x: 5.0, y: 19.0 })
+    assert spray.droplet_count <= DROPLET_CAPACITY
+    wait_spray_ms(mut spray, 500)
+}
+
+test "the burst flies up, comes down, and is all gone within four seconds" {
+    let spray = fresh_burst()
+    let highest = spray.droplets[0].y
+    for _ in 0..(600 / STEP_MS) {
+        spray.advance()
+        for i in 0..spray.droplet_count { highest = std.f32.min(highest, spray.droplets[i].y) }
+    }
+    // Above the cleared rows, but not off the top of the stage.
+    assert highest < 14.0 * UNITS_PER_CELL && highest > 0.0
+    wait_spray_ms(mut spray, 3400)
+    assert spray.droplet_count == 0
+}
+
+test "the fluid stays finite and within its speed limit" {
+    let spray = fresh_burst()
+    // Crush it all into about one cell, for far more pressure than play ever makes.
+    for i in 0..spray.droplet_count {
+        spray.droplets[i].x = (12.0 + scatter(i, 8) * 0.5) * UNITS_PER_CELL
+        spray.droplets[i].y = (12.0 + scatter(i, 9) * 0.5) * UNITS_PER_CELL
+    }
+    // The throw itself may be a little faster. The first update brings it into line.
+    wait_spray_ms(mut spray, 10)
+    for _ in 0..(2000 / STEP_MS) {
+        spray.advance()
+        for i in 0..spray.droplet_count {
+            let droplet = spray.droplets[i]
+            assert droplet.x - droplet.x == 0.0 && droplet.y - droplet.y == 0.0
+            assert std.f32.abs(droplet.velocity_x) <= FASTEST && std.f32.abs(droplet.velocity_y) <= FASTEST
+        }
+    }
+}
+
+test "the floor holds droplets over the board until their time is up" {
+    let over_board = Droplet { x: 13.0 * UNITS_PER_CELL, y: FLOOR_Y - 1.0, velocity_y: 10.0, life_ms: 500.0, ..Droplet.default() }
+    let past_the_end = Droplet { x: 19.0 * UNITS_PER_CELL, ..over_board }
+    let old = Droplet { life_ms: 5.0, ..over_board }
+    move_droplet(mut over_board)
+    move_droplet(mut past_the_end)
+    move_droplet(mut old)
+    assert over_board.y == FLOOR_Y && over_board.velocity_y < 0.0
+    assert past_the_end.y > FLOOR_Y
+    assert old.y > FLOOR_Y
+}
+
+test "droplets close together push apart, and a little further apart pull together" {
+    let droplets: [Droplet; 2] = [Droplet { x: 100.0, y: 100.0, ..Droplet.default() }; 2]
+    for close_enough in [true, false] {
+        droplets[1].x = if close_enough { 100.5 } else { 108.0 }
+        let grid = [0u32; 3240]
+        sort_into_grid(mut droplets, mut grid)
+        measure_pressure(mut droplets, grid)
+        // Only two droplets are sparse, so set the crowding that a full pool would have.
+        for droplet in mut droplets { droplet.pressure = if close_enough { 0.4 } else { -0.4 } }
+        measure_push(mut droplets, grid)
+        assert (droplets[1].push_x > 0.0) == close_enough
+        // Equal and opposite, so a drifting blob does not steer itself.
+        assert is_close(droplets[0].push_x + droplets[1].push_x, 0.0, 0.0001)
+    }
+}
+
+/// Pressure worked out against every other droplet, without the grid.
+fn pressure_by_full_search(droplets: [Droplet], droplet: Droplet) -> f32 {
+    let crowding = 0.0f32
+    for other in droplets {
+        let apart_x = droplet.x - other.x
+        let apart_y = droplet.y - other.y
+        let distance_squared = apart_x * apart_x + apart_y * apart_y
+        if distance_squared >= REACH * REACH || distance_squared <= CLOSEST_SQUARED { continue }
+        let closeness = 1.0f32 - std.f32.sqrt(distance_squared) / REACH
+        crowding += closeness * closeness
+    }
+    (crowding - RESTING_CROWDING) * PRESSURE_STRENGTH
+}
+
+test "the grid finds every neighbor a full search would" {
+    let spray = fresh_burst()
+    wait_spray_ms(mut spray, 300)
+    let droplet_count = spray.droplet_count
+    let grid = [0u32; 3240]
+    sort_into_grid(mut spray.droplets[..droplet_count], mut grid)
+    measure_pressure(mut spray.droplets[..droplet_count], grid)
+    for i in 0..droplet_count {
+        let expected = pressure_by_full_search(spray.droplets[..droplet_count], spray.droplets[i])
+        assert is_close(spray.droplets[i].pressure, expected, 0.001)
+    }
+}
+
+test "mass is drawn where the droplet is, and nowhere else" {
+    let spray = Spray.new()
+    spray.droplet_count = 1
+    spray.droplets[0] = Droplet { x: 10.0 * UNITS_PER_CELL, y: 5.0 * UNITS_PER_CELL, ..Droplet.default() }
+    let mass: Vec<f32> = Vec.with_capacity<f32>(MASS_LENGTH)
+    for _ in 0..MASS_LENGTH { mass.push(9.0) }
+    spray.draw_mass(mut mass)
+    let row = 5 * MASS_PER_CELL
+    let column = 10 * MASS_PER_CELL
+    // The droplet sits on the corner between four points, so all four are equal.
+    let peak = mass[row * MASS_COLUMNS + column]
+    assert peak > 0.5
+    assert is_close(mass[row * MASS_COLUMNS + column - 1], peak, 0.001)
+    assert is_close(mass[(row - 1) * MASS_COLUMNS + column], peak, 0.001)
+    assert mass[(row + 4) * MASS_COLUMNS + column] == 0.0
+    assert mass[row * MASS_COLUMNS + column + 4] == 0.0
+    assert mass[0] == 0.0
+}
+
+// ---- choosing the effect ----
+
+fn clear_rows(row_count: u64, style: ClearStyle) -> World {
+    let game = game_with(KIND_I)
+    let world = World { game: game.clone(), goo: Goo.new(game, false), spray: Spray.new() }
+    world.goo.clear_style = style
+    points_for_clear(mut world.game, 0)
+    world.game.forget_events()
+    for i in 0..4u64 {
+        for column in 1..COLUMNS { world.game.cells[cell_index(ROWS - 4 + i.to_i32(), column)] = KIND_J }
+        if i >= row_count { world.game.cells[cell_index(ROWS - 4 + i.to_i32(), 2)] = EMPTY }
+        world.game.cells[cell_index(ROWS - 4 + i.to_i32(), 0)] = EMPTY
+    }
+    world.game.falling = Piece { kind: KIND_I, rotation: 1, row: ROWS - 4, column: -2 }
+    world.goo.last_falling = world.game.falling
+    world.advance(0, BUTTON_HARD_DROP)
+    world
+}
+
+test "three rows slosh and four burst, unless told otherwise" {
+    let three = clear_rows(3, .Mixed)
+    assert three.spray.droplet_count == 0 && three.goo.slosh.pools[0].level() > 0.9
+    let four = clear_rows(4, .Mixed)
+    assert four.spray.droplet_count > 0 && four.goo.slosh.pools[0].level() == 0.0
+    assert four.goo.burst_row_mask == 0
+    let sloshing_four = clear_rows(4, .AlwaysSlosh)
+    assert sloshing_four.spray.droplet_count == 0 && sloshing_four.goo.slosh.pools[0].level() > 0.9
+    let bursting_one = clear_rows(1, .AlwaysBurst)
+    assert bursting_one.spray.droplet_count == 240 && bursting_one.goo.slosh.pools[0].level() == 0.0
+}
+
+test "only four rows earn the star" {
+    let three = clear_rows(3, .Mixed)
+    assert !three.goo.star.active
+    let four = clear_rows(4, .Mixed)
+    assert four.goo.star.active
+    for _ in 0..9u32 { four.advance(0, 0) }
+    assert four.goo.star_brightness() > 0.9
+    for _ in 0..200u32 { four.advance(0, 0) }
+    assert four.goo.star_brightness() == 0.0
+}
+
+test "the board fills with blood when the game ends, and not before" {
+    let game = game_with(KIND_O)
+    let goo = Goo.new(game, false)
+    rest_ms(game, mut goo, 500)
+    assert goo.flood_level() == 0.0
+    game.phase = .Over
+    rest_ms(game, mut goo, 900)
+    assert goo.flood_level() > 5.0 && goo.flood_level() < 15.0
+    rest_ms(game, mut goo, 1500)
+    assert goo.flood_level() == FLOOD_DEPTH
+}

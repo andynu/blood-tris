@@ -11,7 +11,7 @@ pub const WAVE_COLUMNS: u64 = 48
 /// Separate bodies of liquid that can be drawn at once: two clears of two runs each.
 pub const LIQUID_CAPACITY: u64 = 4
 
-const POOL_FILLS_UNTIL_MS: f32 = 50.0
+const POOL_FULL_UNTIL_MS: f32 = 50.0
 const POOL_EMPTY_MS: f32 = 470.0
 const STACK_FALLS_FROM_MS: f32 = 170.0
 const STACK_LANDS_MS: f32 = 480.0
@@ -36,6 +36,8 @@ const LARGEST_WAVE: f32 = 0.75
 pub struct Pool {
     pub active: bool,
     pub hurried: bool,
+    /// The rows burst instead, so there is a gap to close but nothing in it.
+    pub burst: bool,
     pub age_ms: f32,
     /// Surface above or below its level, in cells, from the left wall to the right.
     pub surface: [f32; 48],
@@ -57,7 +59,9 @@ pub struct Slosh {
 const SOLID_STRIP: Strip = Strip { draining: false, pool: 0 }
 
 fn level_pool(active: bool) -> Pool {
-    Pool { active, hurried: false, age_ms: 0.0, surface: [0.0; 48], surface_velocity: [0.0; 48] }
+    Pool {
+        active, hurried: false, burst: false, age_ms: 0.0, surface: [0.0; 48], surface_velocity: [0.0; 48],
+    }
 }
 
 pub fn Slosh.new() -> Slosh {
@@ -106,13 +110,24 @@ fn push_liquid(mut pool: Pool, landing_column: f32) {
 
 /// Turn the rows in `row_mask` to liquid. Rows are numbered as before the clear.
 pub fn Slosh.begin(mut slosh: Slosh, row_mask: u32, landing_column: f32) {
+    let pool = open_gap(mut slosh, row_mask)
+    push_liquid(mut slosh.pools[pool], landing_column)
+}
+
+/// Leave the rows in `row_mask` empty, for the stack above to fall into.
+pub fn Slosh.begin_burst(mut slosh: Slosh, row_mask: u32) {
+    let pool = open_gap(mut slosh, row_mask)
+    slosh.pools[pool].burst = true
+}
+
+/// Give the cleared rows strips of their own, and return the pool they belong to.
+fn open_gap(mut slosh: Slosh, row_mask: u32) -> u64 {
     let slot: u64 = if !slosh.pools[0].active { 0 }
         else if !slosh.pools[1].active { 1 }
         else if slosh.pools[0].age_ms > slosh.pools[1].age_ms { 0 }
         else { 1 }
     if slosh.pools[slot].active { drain_at_once(mut slosh, slot) }
     slosh.pools[slot] = level_pool(true)
-    push_liquid(mut slosh.pools[slot], landing_column)
 
     let row: i32 = 0
     for i in 0..slosh.strip_count {
@@ -128,6 +143,7 @@ pub fn Slosh.begin(mut slosh: Slosh, row_mask: u32, landing_column: f32) {
     }
     for i in 0..added { slosh.strips[i] = SOLID_STRIP }
     slosh.strip_count += added
+    slot
 }
 
 pub fn Slosh.hurry(mut slosh: Slosh) {
@@ -172,7 +188,10 @@ pub fn Slosh.advance(mut slosh: Slosh) {
 // ---- what it looks like ----
 
 /// How full the pool still is, from 1 to 0.
-pub fn Pool.level(pool: Pool) -> f32 { 1.0f32 - smooth_rise(POOL_FILLS_UNTIL_MS, POOL_EMPTY_MS, pool.age_ms) }
+pub fn Pool.level(pool: Pool) -> f32 {
+    if pool.burst { return 0.0 }
+    1.0f32 - smooth_rise(POOL_FULL_UNTIL_MS, POOL_EMPTY_MS, pool.age_ms)
+}
 
 /// How thick its strips are: held up at first, then dropping, then a small bounce.
 pub fn Pool.strip_height(pool: Pool) -> f32 {

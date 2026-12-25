@@ -8,6 +8,19 @@ namespace bloodtris
 pub struct World {
     pub game: Game,
     pub goo: Goo,
+    pub spray: Spray,
+}
+
+fn World.advance(mut world: World, held_buttons: u32, pressed_buttons: u32) {
+    let first_new_event = world.game.event_count
+    world.game.advance(held_buttons, pressed_buttons)
+    world.goo.advance(world.game, first_new_event)
+    if world.game.phase == .Paused { return }
+    if world.goo.burst_row_mask != 0 {
+        world.spray.burst(world.goo.burst_row_mask, world.goo.burst_centre)
+        world.goo.burst_row_mask = 0
+    }
+    world.spray.advance()
 }
 
 pub const STATUS_LENGTH: u64 = 6
@@ -22,8 +35,20 @@ pub fn scene_size() -> u32 { std.mem.size_of<Scene>().to_u32() }
 @export("bloodtris_start")
 pub fn start(mut world: [World], seed: u32, calm: bool) {
     let game = Game.new(seed.to_u64())
-    let goo = Goo.new(game, calm)
-    world[0] = World { game: move game, goo: move goo }
+    world[0].goo = Goo.new(game, calm)
+    world[0].game = game
+    // The spray is large, so it is emptied in place instead of built and copied.
+    world[0].spray.clear()
+}
+
+/// 0 for the usual mix, 1 for always slosh, 2 for always burst. A new game starts at 0.
+@export("bloodtris_set_clear_style")
+pub fn set_clear_style(mut world: [World], style: u32) {
+    world[0].goo.clear_style = match style {
+        1u32 => .AlwaysSlosh
+        2u32 => .AlwaysBurst
+        _ => .Mixed
+    }
 }
 
 /// Turn wobbles, splashes and flashes off or on.
@@ -34,9 +59,7 @@ pub fn set_calm(mut world: [World], calm: bool) { world[0].goo.calm = calm }
 @export("bloodtris_advance")
 pub fn advance(mut world: [World], held_buttons: u32, pressed_buttons: u32, step_count: u32) {
     for step_index in 0..step_count {
-        let first_new_event = world[0].game.event_count
-        world[0].game.advance(held_buttons, if step_index == 0 { pressed_buttons } else { 0 })
-        world[0].goo.advance(world[0].game, first_new_event)
+        world[0].advance(held_buttons, if step_index == 0 { pressed_buttons } else { 0 })
     }
 }
 
@@ -46,6 +69,14 @@ pub fn toggle_pause(mut world: [World]) { world[0].game.toggle_pause() }
 @export("bloodtris_draw")
 pub fn draw(world: [World], mut scene: [Scene], mut stack_texels: [u8], mut strip_lookup: [u8]) {
     draw_scene(world[0].game, world[0].goo, mut scene[0], mut stack_texels, mut strip_lookup)
+}
+
+/// Fill in the mass of the spray, and return how many droplets there are.
+/// With none, the field is left alone.
+@export("bloodtris_draw_spray")
+pub fn draw_spray(world: [World], mut mass: [f32]) -> u32 {
+    if world[0].spray.droplet_count > 0 { world[0].spray.draw_mass(mut mass) }
+    world[0].spray.droplet_count.to_u32()
 }
 
 /// Phase (0 playing, 1 paused, 2 over), score, rows, level, held kind, hold used.
@@ -102,6 +133,14 @@ pub fn debug_set_cell(mut world: [World], row: i32, column: i32, kind: u32) {
     if is_inside(row, column) && kind.to_u64() <= KIND_COUNT {
         world[0].game.cells[cell_index(row, column)] = kind.to_u8()
     }
+}
+
+/// Jump to a level as if enough rows had been cleared.
+@export("bloodtris_debug_set_level")
+pub fn debug_set_level(mut world: [World], level: u32) {
+    if level == 0 || level > 99 { return }
+    world[0].game.level = level
+    world[0].game.cleared_row_total = (level - 1) * ROWS_PER_LEVEL
 }
 
 /// Replace the falling piece. Ignored if it would not fit.

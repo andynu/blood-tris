@@ -1,5 +1,6 @@
 // The TypeScript side of game/exports.blood: loads the WebAssembly module and
 // turns its memory into named values.
+import { STAGE_COLUMNS, STAGE_ROWS } from "./layout.ts"
 
 export type Phase = "playing" | "paused" | "over"
 const PHASES: Phase[] = ["playing", "paused", "over"]
@@ -122,6 +123,9 @@ type Exports = {
   bloodtris_start(world: number, worldCount: number, seed: number, calm: number): void
   bloodtris_set_calm(world: number, worldCount: number, calm: number): void
   bloodtris_advance(world: number, worldCount: number, held: number, pressed: number, stepCount: number): void
+  bloodtris_set_clear_style(world: number, worldCount: number, style: number): void
+  bloodtris_draw_spray(world: number, worldCount: number, mass: number, massLength: number): number
+  bloodtris_debug_set_level(world: number, worldCount: number, level: number): void
   bloodtris_toggle_pause(world: number, worldCount: number): void
   bloodtris_draw(
     world: number, worldCount: number, scene: number, sceneCount: number,
@@ -134,6 +138,16 @@ type Exports = {
     world: number, worldCount: number, kind: number, rotation: number, row: number, column: number,
   ): void
 }
+
+/** The spray's field of mass covers the stage, this many points to a cell. */
+const MASS_PER_CELL = 6
+export const MASS_COLUMNS = STAGE_COLUMNS * MASS_PER_CELL
+export const MASS_ROWS = STAGE_ROWS * MASS_PER_CELL
+const MASS_LENGTH = MASS_COLUMNS * MASS_ROWS
+
+/** How cleared rows leave. "mixed" sloshes one to three rows and bursts four. */
+export const CLEAR_STYLES = ["mixed", "slosh", "burst"] as const
+export type ClearStyle = (typeof CLEAR_STYLES)[number]
 
 const STATUS_LENGTH = 6
 const NUMBERS_PER_EVENT = 6
@@ -160,6 +174,8 @@ function createEngine(game: Exports) {
   const stripLookup = allocate(STRIP_LOOKUP_LENGTH)
   const status = allocate(STATUS_LENGTH * 4)
   const eventNumbers = allocate(EVENT_CAPACITY * NUMBERS_PER_EVENT * 4)
+  const sprayMass = allocate(MASS_LENGTH * 4)
+  new Uint8Array(game.memory.buffer, world, game.bloodtris_world_size()).fill(0)
   new Uint8Array(game.memory.buffer, stackTexels, STACK_TEXELS_LENGTH).fill(0)
 
   const sceneLength = SCENE_FIELDS.reduce((sum, field) => sum + field.count * (field.type === "point" ? 2 : 1), 0)
@@ -184,8 +200,11 @@ function createEngine(game: Exports) {
     /** Refreshes and returns the picture. The arrays are only valid until the next call. */
     draw() {
       game.bloodtris_draw(world, 1, scene, 1, stackTexels, STACK_TEXELS_LENGTH, stripLookup, STRIP_LOOKUP_LENGTH)
+      const dropletCount = game.bloodtris_draw_spray(world, 1, sprayMass, MASS_LENGTH)
       const memory = game.memory.buffer
       return {
+        dropletCount,
+        sprayMass: new Float32Array(memory, sprayMass, MASS_LENGTH),
         numbers: new Float32Array(memory, scene, sceneLength),
         stackTexels: new Uint8Array(memory, stackTexels, STACK_TEXELS_LENGTH),
         stripLookup: new Uint8Array(memory, stripLookup, STRIP_LOOKUP_LENGTH),
@@ -207,6 +226,13 @@ function createEngine(game: Exports) {
         if (event) events.push(event)
       }
       return events
+    },
+    /** Lasts until the next \`start\`. */
+    setClearStyle(style: ClearStyle) {
+      game.bloodtris_set_clear_style(world, 1, CLEAR_STYLES.indexOf(style))
+    },
+    debugSetLevel(level: number) {
+      game.bloodtris_debug_set_level(world, 1, level)
     },
     debugSetCell(row: number, column: number, kind: number) {
       game.bloodtris_debug_set_cell(world, 1, row, column, kind)

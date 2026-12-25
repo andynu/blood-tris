@@ -437,6 +437,60 @@ vec4 liquid_ink(vec2 point) {
   }
   return NO_INK;
 }
+
+/** After the game ends the board fills from the floor, still rocking a little. */
+float flood_height(vec2 point) {
+  float wave = sin(point.x * 1.1 + goo_seconds * 3.1) * .16 + sin(point.x * 2.3 - goo_seconds * 4.3) * .07;
+  float depth = flood_level + wave * smoothstep(0., 1.5, flood_level);
+  float below_surface = point.y - (BOARD_SIZE.y - depth);
+  float edge_distance = max(-below_surface, abs(point.x - BOARD_SIZE.x * .5) - BOARD_SIZE.x * .5 + CELL_INSET);
+  float swell = sin(point.x * 1.7 + point.y * .9 + goo_seconds * .8) * sin(point.y * 1.3 - point.x * .6 - goo_seconds * .6);
+  return edge_distance > 0. ? -1. : cushion_height(edge_distance, .7) + swell * .10;
+}
+
+vec4 flood_ink(vec2 point) {
+  if (flood_level <= 0. || point.y > BOARD_SIZE.y || point.y < BOARD_SIZE.y - flood_level - 1.) return NO_INK;
+  float here = flood_height(point);
+  if (here < -.5) return NO_INK;
+  float spacing = 1. / dots_per_cell;
+  vec4 lit = wet_light(normal_from_heights(
+    here, max(flood_height(point + vec2(spacing, 0.)), 0.), max(flood_height(point + vec2(0., spacing)), 0.), spacing
+  ));
+  // Deep blood is dark, so the words over it stay easy to read.
+  float under = smoothstep(.2, 2.5, point.y - (BOARD_SIZE.y - flood_level));
+  return vec4(lit.rgb * mix(1., .62, under), lit.a * mix(1., .62, under));
+}
+
+const float SPRAY_THRESHOLD = .20;
+
+float spray_height(vec2 stage_point) {
+  float mass = texture(spray_texture, stage_point / STAGE_SIZE).r;
+  float depth = max(mass - SPRAY_THRESHOLD, 0.);
+  // Steep at the edge and round on top, like a bead. Thick sheets level off.
+  return .62 * sqrt(depth / (depth + 2.2));
+}
+
+vec4 spray_ink(vec2 stage_point) {
+  if (!has_spray) return NO_INK;
+  float here = spray_height(stage_point);
+  if (here <= 0.) return NO_INK;
+  float spacing = 1. / dots_per_cell;
+  return wet_light(normal_from_heights(
+    here, spray_height(stage_point + vec2(spacing, 0.)), spray_height(stage_point + vec2(0., spacing)), spacing
+  ));
+}
+
+/** A dithered glow with a thin white cross. */
+vec4 star_ink(vec2 point) {
+  if (star_brightness < .01) return NO_INK;
+  vec2 from_centre = abs(point - star_centre);
+  float distance = length(from_centre);
+  float nearer_axis = min(from_centre.x, from_centre.y);
+  float core = 1.9 * exp(-distance / .55);
+  float halo = .5 * exp(-distance / 1.5);
+  float cross = 1.7 * exp(-nearer_axis * 16. - distance / 2.6);
+  return vec4(vec3(1., .985, .96), (core + halo + cross) * star_brightness);
+}
 `
 
 const PIECES = `
@@ -585,6 +639,8 @@ uniform vec2 preview_centres[${PREVIEW_COUNT}];
 uniform float preview_strength[${PREVIEW_COUNT}];
 uniform usampler2D stack_texture;
 uniform usampler2D strip_lookup;
+uniform bool has_spray;
+uniform highp sampler2D spray_texture;
 
 out vec4 ink;
 ${TOOLS}${LIGHT}${BODIES}${STACK}${LIQUID}${PIECES}${BACKDROP}
@@ -606,6 +662,9 @@ void main() {
   printed = larger_dot(ring_ink(point), printed);
   printed = lay_over(liquid_ink(dipped_point), printed);
   printed = lay_over(stack_ink(dipped_point), printed);
+  printed = lay_over(flood_ink(dipped_point), printed);
+  printed = lay_over(spray_ink(stage_point), printed);
+  printed = larger_dot(star_ink(point), printed);
   printed = lay_over(falling_ink(point), printed);
 
   // A little uneven inking, fixed to the page.

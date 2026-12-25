@@ -85,6 +85,14 @@ const RING_FADE_MS: f32 = 130.0
 const STREAK_FADE_MS: f32 = 85.0
 const SHORTEST_STREAK: i32 = 2
 
+const STAR_MS: f32 = 700.0
+const STAR_SWELL_MS: f32 = 45.0
+const STAR_FADE_MS: f32 = 150.0
+
+const FLOOD_MS: f32 = 1900.0
+/// A little over the top of the board, so its surface leaves the picture.
+const FLOOD_DEPTH: f32 = 20.6
+
 const DIP_HZ: f32 = 6.0
 const DIP_DAMPING: f32 = 0.30
 const DIP_KICK: f32 = 3.2
@@ -123,10 +131,20 @@ pub struct Ring { pub active: bool, pub centre: Point, pub age_ms: f32, pub stre
 @derive(Copy)
 pub struct Streaks { pub active: bool, pub piece: Piece, pub distance: i32, pub age_ms: f32 }
 
+/// How cleared rows leave: `Mixed` sloshes one to three rows and bursts four.
+@repr(u32)
+@derive(Copy, Eq, Show)
+pub enum ClearStyle { Mixed, AlwaysSlosh, AlwaysBurst }
+
 @repr(C)
 pub struct Goo {
     /// No wobble, splashes or flashes, for people who ask for reduced motion.
     pub calm: bool,
+    pub clear_style: ClearStyle,
+    /// Rows waiting to be turned to spray, and where they burst from.
+    pub burst_row_mask: u32,
+    pub burst_centre: Point,
+    pub star: Ring,
     pub age_ms: f32,
     pub last_falling: Piece,
     pub glide_across: Spring,
@@ -145,6 +163,8 @@ pub struct Goo {
     pub slosh: Slosh,
     /// Where the latest piece locked, to splash from there.
     pub last_landing_column: f32,
+    /// Time since the game ended and the board began to fill with blood.
+    pub flood_ms: f32,
 }
 
 pub fn Goo.new(game: Game, calm: bool) -> Goo {
@@ -155,7 +175,8 @@ pub fn Goo.new(game: Game, calm: bool) -> Goo {
     }
     let no_ring = Ring { active: false, centre: Point { x: 0.0, y: 0.0 }, age_ms: 0.0, strength: 0.0 }
     Goo {
-        calm, age_ms: 0.0, last_falling: game.falling, glide_across: Spring.default(),
+        calm, clear_style: .Mixed, burst_row_mask: 0, burst_centre: Point { x: 0.0, y: 0.0 }, star: no_ring,
+        flood_ms: 0.0, age_ms: 0.0, last_falling: game.falling, glide_across: Spring.default(),
         glide_down: Spring.default(), lean: Spring.default(), stretch: Spring.default(),
         twist: Spring.default(), jiggle: 0.0, wetness: [0.0; 240], merges: [no_merge; 2],
         rings: [no_ring; 3], streaks: Streaks { active: false, piece: no_piece, distance: 0, age_ms: 0.0 },
@@ -293,6 +314,24 @@ fn middle_of_cells(piece: Piece) -> Point {
     Point { x: sum.x * 0.25, y: sum.y * 0.25 }
 }
 
+fn middle_of_rows(row_mask: u32) -> Point {
+    let row_sum = 0.0f32
+    for row in 0..ROWS {
+        if row_mask & row_bit(row) != 0 { row_sum += (row - HIDDEN_ROWS).to_f32() + 0.5 }
+    }
+    Point { x: COLUMNS.to_f32() * 0.5, y: row_sum / count_rows(row_mask).to_f32() }
+}
+
+fn begin_burst(mut goo: Goo, row_mask: u32) {
+    let middle = middle_of_rows(row_mask)
+    goo.burst_row_mask = row_mask
+    // Low and toward the landing, so most of it flies up and across.
+    goo.burst_centre = Point { x: (middle.x + goo.last_landing_column) * 0.5, y: middle.y + 1.5 }
+    goo.slosh.begin_burst(row_mask)
+    begin_ring(mut goo, middle, 1.0)
+    goo.dip.velocity += DIP_KICK
+}
+
 fn react(mut goo: Goo, game: Game, event: Event, hard_dropped: bool) {
     match event {
         .Rotated { direction } => {
@@ -319,10 +358,18 @@ fn react(mut goo: Goo, game: Game, event: Event, hard_dropped: bool) {
             goo.last_landing_column = middle.x
             goo.slosh.hurry()
         }
-        .Cleared { row_mask, .. } => {
+        .Cleared { row_mask, row_count, .. } => {
             // The rows under a merging piece are moving, so let it set at once.
             for merge in mut goo.merges { merge.active = false }
-            goo.slosh.begin(row_mask, goo.last_landing_column)
+            let bursts = match goo.clear_style {
+                .Mixed => row_count == 4
+                .AlwaysSlosh => false
+                .AlwaysBurst => true
+            }
+            if bursts { begin_burst(mut goo, row_mask) } else { goo.slosh.begin(row_mask, goo.last_landing_column) }
+            if row_count == 4 {
+                goo.star = Ring { active: true, centre: middle_of_rows(row_mask), age_ms: 0.0, strength: 1.0 }
+            }
         }
         _ => {}
     }
@@ -356,6 +403,8 @@ fn advance_impacts(mut goo: Goo) {
         ring.age_ms += step_ms
         if ring.age_ms >= RING_MS { ring.active = false }
     }
+    goo.star.age_ms += step_ms
+    if goo.star.age_ms >= STAR_MS { goo.star.active = false }
     goo.streaks.age_ms += step_ms
     if goo.streaks.age_ms >= STREAK_FADE_MS * 5.0 { goo.streaks.active = false }
     for i in 0..CELL_COUNT { goo.wetness[i] = std.f32.max(goo.wetness[i] - step_ms / DRYING_MS, 0.0) }
@@ -365,6 +414,7 @@ fn advance_impacts(mut goo: Goo) {
 pub fn Goo.advance(mut goo: Goo, game: Game, first_new_event: u64) {
     if game.phase == .Paused { return }
     goo.age_ms += STEP_MS.to_f32()
+    if game.phase == .Over { goo.flood_ms += STEP_MS.to_f32() }
     let spawned = false
     let hard_dropped = false
     for i in first_new_event..game.event_count {
@@ -395,6 +445,20 @@ pub fn Merge.settled(merge: Merge) -> f32 { smooth_rise(MERGE_SETTING_STARTS_MS,
 
 pub fn Streaks.brightness(streaks: Streaks) -> f32 {
     if streaks.active { std.f32.exp(-streaks.age_ms / STREAK_FADE_MS) } else { 0.0 }
+}
+
+/// Flares up in a few frames, then fades.
+pub fn Goo.star_brightness(goo: Goo) -> f32 {
+    if !goo.star.active { return 0.0 }
+    let since_peak = std.f32.max(goo.star.age_ms - STAR_SWELL_MS, 0.0)
+    smooth_rise(0.0, STAR_SWELL_MS, goo.star.age_ms) * std.f32.exp(-since_peak / STAR_FADE_MS)
+}
+
+/// How many rows deep the blood is. Calm games fill at once, and stay still.
+pub fn Goo.flood_level(goo: Goo) -> f32 {
+    if goo.flood_ms == 0.0 { return 0.0 }
+    if goo.calm { return FLOOD_DEPTH }
+    FLOOD_DEPTH * smooth_rise(0.0, FLOOD_MS, goo.flood_ms)
 }
 
 pub fn Ring.radius(ring: Ring) -> f32 {
