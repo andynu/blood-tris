@@ -14,6 +14,7 @@ export const POWERS: Record<number, Power> = {
   7: { name: "metastasis", description: "spreads. clear its source" },
   9: { name: "anemia", description: "clear it within 10 pieces" },
 }
+export const LEECH = 5
 export const TUMOR = 7
 export const ANEMIA = 9
 const ANEMIA_PIECES = 10
