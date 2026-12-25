@@ -213,7 +213,10 @@ const STACK_TEXELS_LENGTH = COLUMNS * STRIP_CAPACITY * 4
 export type Engine = ReturnType<typeof createEngine>
 
 export async function loadEngine(address: string) {
-  const { instance } = await WebAssembly.instantiateStreaming(fetch(address))
+  const response = await fetch(address)
+  if (!response.ok) throw Error(`could not load the game (${response.status})`)
+  // instantiateStreaming would refuse the file from a server that does not know the .wasm type.
+  const { instance } = await WebAssembly.instantiate(await response.arrayBuffer())
   return createEngine(instance.exports as unknown as Exports)
 }
 
