@@ -1,0 +1,107 @@
+/// What the renderer needs to know, in plain numbers.
+///
+/// Distances are in board cells. (0, 0) is the top left corner of the visible
+/// board, x grows to the right and y grows downward, so hidden rows have
+/// negative y. TypeScript reads `Scene` as a flat array of floats:
+/// `web/source/engine.ts` lists the same fields in the same order.
+namespace bloodtris
+
+/// The stack is drawn as horizontal strips. Usually strip and board row are the
+/// same thing; extra strips hold rows that have cleared but are still draining.
+pub const STRIP_CAPACITY: u64 = 32
+/// Samples per cell in the table that finds the strip at a height.
+pub const STRIP_LOOKUP_PER_CELL: u64 = 16
+pub const STRIP_LOOKUP_LENGTH: u64 = 384
+/// The held piece, then the next four.
+pub const PREVIEW_COUNT: u64 = 5
+pub const BYTES_PER_TEXEL: u64 = 4
+
+@repr(C)
+@derive(Copy)
+pub struct Point { pub x: f32, pub y: f32 }
+
+@repr(C)
+pub struct Scene {
+    pub falling_centre: Point,
+    pub falling_cells: [Point; 4],
+    pub falling_visible: f32,
+    pub ghost_visible: f32,
+    pub ghost_cells: [Point; 4],
+    pub preview_kinds: [f32; 5],
+    pub preview_cells: [Point; 20],
+    pub strip_count: f32,
+    /// Top edge of each strip, then the bottom edge of the last one.
+    pub strip_edges: [f32; 33],
+}
+
+fn cell_centre(cell: Cell) -> Point {
+    Point { x: cell.column.to_f32() + 0.5, y: (cell.row - HIDDEN_ROWS).to_f32() + 0.5 }
+}
+
+/// Centre of the box a piece turns inside, which stays put when it turns.
+fn turning_centre(piece: Piece) -> Point {
+    let half_size = turning_box_size(piece.kind).to_f32() * 0.5
+    Point {
+        x: piece.column.to_f32() + half_size,
+        y: (piece.row - HIDDEN_ROWS).to_f32() + half_size,
+    }
+}
+
+fn cells_around(piece: Piece, centre: Point) -> [Point; 4] {
+    let around = [Point { x: 0.0, y: 0.0 }; 4]
+    let cells = piece_cells(piece)
+    for i in 0..CELLS_PER_PIECE {
+        let position = cell_centre(cells[i])
+        around[i] = Point { x: position.x - centre.x, y: position.y - centre.y }
+    }
+    around
+}
+
+fn draw_falling_piece(game: Game, mut scene: Scene) {
+    let visible: f32 = if game.phase == .Over { 0.0 } else { 1.0 }
+    let landing = game.landing_piece()
+    scene.falling_visible = visible
+    scene.ghost_visible = if landing.row == game.falling.row { 0.0 } else { visible }
+    scene.falling_centre = turning_centre(game.falling)
+    scene.falling_cells = cells_around(game.falling, scene.falling_centre)
+    scene.ghost_cells = cells_around(landing, Point { x: 0.0, y: 0.0 })
+}
+
+/// Preview cells are measured from the middle of the piece's own outline.
+fn draw_previews(game: Game, mut scene: Scene) {
+    for preview in 0..PREVIEW_COUNT {
+        let kind = if preview == 0 { game.held_kind } else { game.queue[preview - 1] }
+        scene.preview_kinds[preview] = kind.to_f32()
+        if kind == EMPTY { continue }
+        let cells = cells_around(Piece { kind, ..Piece.default() }, Point { x: 0.0, y: 0.0 })
+        let lowest = cells[0]
+        let highest = cells[0]
+        for cell in cells {
+            lowest = Point { x: std.f32.min(lowest.x, cell.x), y: std.f32.min(lowest.y, cell.y) }
+            highest = Point { x: std.f32.max(highest.x, cell.x), y: std.f32.max(highest.y, cell.y) }
+        }
+        for i in 0..CELLS_PER_PIECE {
+            scene.preview_cells[preview * CELLS_PER_PIECE + i] = Point {
+                x: cells[i].x - (lowest.x + highest.x) * 0.5,
+                y: cells[i].y - (lowest.y + highest.y) * 0.5,
+            }
+        }
+    }
+}
+
+/// One texel for each cell of each strip: red holds the kind.
+fn draw_stack(game: Game, mut scene: Scene, mut stack_texels: [u8], mut strip_lookup: [u8]) {
+    scene.strip_count = ROWS.to_f32()
+    for row in 0..=ROWS { scene.strip_edges[row.to_u64()] = (row - HIDDEN_ROWS).to_f32() }
+    for i in 0..CELL_COUNT {
+        stack_texels[i * BYTES_PER_TEXEL] = game.cells[i]
+        stack_texels[i * BYTES_PER_TEXEL + 1] = 0
+    }
+    for i in 0..STRIP_LOOKUP_LENGTH { strip_lookup[i] = (i / STRIP_LOOKUP_PER_CELL).to_u8() }
+}
+
+pub fn draw_scene(game: Game, mut scene: Scene, mut stack_texels: [u8], mut strip_lookup: [u8]) {
+    draw_falling_piece(game, mut scene)
+    draw_previews(game, mut scene)
+    draw_stack(game, mut scene, mut stack_texels, mut strip_lookup)
+}

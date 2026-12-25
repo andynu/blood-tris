@@ -1,0 +1,40 @@
+// Where things sit on the stage, in board cells from its top left corner.
+// The text in index.html is placed on the same grid by style.css.
+
+export const STAGE_COLUMNS = 26
+export const STAGE_ROWS = 23
+export const BOARD_LEFT = 8
+export const BOARD_TOP = 2
+
+/** The held piece, then the next four. */
+export const PREVIEW_CENTRES = [
+  [3.9, 4.6],
+  [21.7, 4.6],
+  [21.7, 7.2],
+  [21.7, 9.5],
+  [21.7, 11.8],
+]
+export const PREVIEW_STRENGTHS = [1, 1, 0.8, 0.7, 0.6]
+export const USED_HOLD_STRENGTH = 0.4
+
+/** Left, top, right and bottom of each block of words. Star dust keeps out of them. */
+export const TEXT_AREAS = [
+  [0.7, 0.3, 6, 1.8],
+  [0.7, 2.2, 3.4, 3.6],
+  [19.7, 2.2, 23.1, 3.6],
+  [0.7, 7.8, 5.5, 15],
+  [19.7, 13.8, 25.7, 22.4],
+]
+
+/** The distance between ink dots, in CSS pixels. */
+export const DOT_PITCH = 1.5
+/** A cell must span a whole number of staggered row pairs, so the dots line up with every cell. */
+const CELL_SIZE_STEP = DOT_PITCH * 2
+const SMALLEST_CELL = 18
+const LARGEST_CELL = 48
+
+export function fitCellSize(windowWidth: number, windowHeight: number): number {
+  const fitting = Math.min(windowWidth / STAGE_COLUMNS, windowHeight / STAGE_ROWS)
+  const aligned = Math.floor(fitting / CELL_SIZE_STEP) * CELL_SIZE_STEP
+  return Math.max(SMALLEST_CELL, Math.min(LARGEST_CELL, aligned))
+}

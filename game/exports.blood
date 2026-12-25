@@ -1,0 +1,104 @@
+/// The functions TypeScript calls. `web/source/engine.ts` is the other side.
+///
+/// JavaScript allocates one `World` and one `Scene` and passes them back on
+/// every call as slices of length one.
+namespace bloodtris
+
+@repr(C)
+pub struct World {
+    pub game: Game,
+}
+
+pub const STATUS_LENGTH: u64 = 6
+pub const NUMBERS_PER_EVENT: u64 = 6
+
+@export("bloodtris_world_size")
+pub fn world_size() -> u32 { std.mem.size_of<World>().to_u32() }
+
+@export("bloodtris_scene_size")
+pub fn scene_size() -> u32 { std.mem.size_of<Scene>().to_u32() }
+
+@export("bloodtris_start")
+pub fn start(mut world: [World], seed: u32) {
+    world[0] = World { game: Game.new(seed.to_u64()) }
+}
+
+/// Run whole steps. Presses count on the first step only.
+@export("bloodtris_advance")
+pub fn advance(mut world: [World], held_buttons: u32, pressed_buttons: u32, step_count: u32) {
+    for step_index in 0..step_count {
+        world[0].game.advance(held_buttons, if step_index == 0 { pressed_buttons } else { 0 })
+    }
+}
+
+@export("bloodtris_toggle_pause")
+pub fn toggle_pause(mut world: [World]) { world[0].game.toggle_pause() }
+
+@export("bloodtris_draw")
+pub fn draw(world: [World], mut scene: [Scene], mut stack_texels: [u8], mut strip_lookup: [u8]) {
+    draw_scene(world[0].game, mut scene[0], mut stack_texels, mut strip_lookup)
+}
+
+/// Phase (0 playing, 1 paused, 2 over), score, rows, level, held kind, hold used.
+@export("bloodtris_read_status")
+pub fn read_status(world: [World], mut status: [i32]) {
+    if status.len() < STATUS_LENGTH { return }
+    status[0] = match world[0].game.phase {
+        .Playing => 0
+        .Paused => 1
+        .Over => 2
+    }
+    status[1] = world[0].game.score.to_i32()
+    status[2] = world[0].game.cleared_row_total.to_i32()
+    status[3] = world[0].game.level.to_i32()
+    status[4] = world[0].game.held_kind.to_i32()
+    status[5] = if world[0].game.hold_used { 1 } else { 0 }
+}
+
+/// An event as a code and up to five numbers. The codes are repeated in `engine.ts`.
+fn event_numbers(event: Event) -> [i32; 6] {
+    match event {
+        .Spawned { .. } => [1, 0, 0, 0, 0, 0]
+        .Shifted { direction } => [2, direction, 0, 0, 0, 0]
+        .Rotated { direction } => [3, direction, 0, 0, 0, 0]
+        .Held => [4, 0, 0, 0, 0, 0]
+        .SoftDropped => [5, 0, 0, 0, 0, 0]
+        .HardDropped { distance, .. } => [6, distance, 0, 0, 0, 0]
+        .Landed { .. } => [7, 0, 0, 0, 0, 0]
+        .Locked { .. } => [8, 0, 0, 0, 0, 0]
+        .Cleared { row_count, points, combo, back_to_back, .. } => [
+            9, row_count.to_i32(), points.to_i32(), combo.to_i32(), if back_to_back { 1 } else { 0 }, 0,
+        ]
+        .LevelRaised { level } => [10, level.to_i32(), 0, 0, 0, 0]
+        .GameEnded => [11, 0, 0, 0, 0, 0]
+    }
+}
+
+/// Copy out the events since the last call, and forget them. Returns how many.
+@export("bloodtris_take_events")
+pub fn take_events(mut world: [World], mut numbers: [i32]) -> u32 {
+    let event_count = std.num.min(world[0].game.event_count, numbers.len() / NUMBERS_PER_EVENT)
+    for i in 0..event_count {
+        let values = event_numbers(world[0].game.events[i])
+        for position in 0..NUMBERS_PER_EVENT { numbers[i * NUMBERS_PER_EVENT + position] = values[position] }
+    }
+    world[0].game.forget_events()
+    event_count.to_u32()
+}
+
+// ---- for debugging: set up a position by hand ----
+
+@export("bloodtris_debug_set_cell")
+pub fn debug_set_cell(mut world: [World], row: i32, column: i32, kind: u32) {
+    if is_inside(row, column) && kind.to_u64() <= KIND_COUNT {
+        world[0].game.cells[cell_index(row, column)] = kind.to_u8()
+    }
+}
+
+/// Replace the falling piece. Ignored if it would not fit.
+@export("bloodtris_debug_set_falling")
+pub fn debug_set_falling(mut world: [World], kind: u32, rotation: i32, row: i32, column: i32) {
+    if kind == 0 || kind.to_u64() > KIND_COUNT || rotation < 0 || rotation > 3 { return }
+    let piece = Piece { kind: kind.to_u8(), rotation, row, column }
+    if world[0].game.fits(piece) { world[0].game.falling = piece }
+}

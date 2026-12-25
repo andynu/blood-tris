@@ -1,0 +1,13 @@
+{
+  "name": "blood-tris",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "build": "node tools/build.ts",
+    "serve": "node tools/serve.ts",
+    "check": "deno check web/source tools && cd game && blood check && blood lint",
+    "test": "cd game && blood test"
+  }
+}

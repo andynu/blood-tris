@@ -1,0 +1,120 @@
+/* Fonts are OpenMono, under the SIL Open Font License. See fonts/OpenMono-OFL.txt. */
+@font-face {
+  font-family: "OpenMono"; font-weight: 400; font-display: swap;
+  src: url("fonts/openmono-kinky-400.woff2") format("woff2");
+}
+@font-face {
+  font-family: "OpenMono"; font-weight: 700; font-display: swap;
+  src: url("fonts/openmono-brand-700.woff2") format("woff2");
+}
+@font-face {
+  font-family: "OpenMono Cond"; font-weight: 500; font-display: swap;
+  src: url("fonts/openmono-cond-500.woff2") format("woff2");
+}
+
+:root {
+  --ground: #0a0a0a;
+  --red: #dc1f3a;
+  --bright-red: #f4475f;
+  --heading-ink: #f2f2f2;
+  --body-ink: #a2a2a2;
+  --fallback-fonts: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: var(--ground);
+  color: var(--body-ink);
+  font: 400 15px/1.65 "OpenMono", var(--fallback-fonts);
+}
+
+/* The stage is 26 by 23 cells. layout.ts places the drawings on the same grid. */
+#stage {
+  --cell: 30px;
+  position: relative;
+  width: calc(26 * var(--cell));
+  height: calc(23 * var(--cell));
+}
+#board { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+.title, .panel, .message { position: absolute; margin: 0; }
+
+.title, h2 {
+  color: var(--heading-ink);
+  font: 500 1.3em/1.3 "OpenMono Cond", var(--fallback-fonts);
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  margin: 0;
+}
+.title { left: calc(1 * var(--cell)); top: calc(.5 * var(--cell)); color: var(--red); }
+
+.hold-panel { left: calc(1 * var(--cell)); top: calc(2.4 * var(--cell)); }
+.next-panel { left: calc(20 * var(--cell)); top: calc(2.4 * var(--cell)); }
+.panel h2 { font-size: 1em; color: var(--body-ink); }
+
+.numbers { left: calc(1 * var(--cell)); top: calc(8 * var(--cell)); }
+.numbers dt { font-size: .93em; }
+.numbers dd {
+  margin: 0 0 .7em;
+  color: var(--heading-ink);
+  font-size: 1.4em;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+
+.controls {
+  left: calc(20 * var(--cell));
+  top: calc(14 * var(--cell));
+  display: grid;
+  grid-template-columns: 6ch auto;
+  font-size: .93em;
+}
+.controls dt { color: var(--heading-ink); }
+.controls dd { margin: 0; }
+
+.message {
+  left: calc(8 * var(--cell));
+  top: calc(9.4 * var(--cell));
+  width: calc(10 * var(--cell));
+  padding: 0 .5ch;
+  text-align: center;
+  color: var(--body-ink);
+}
+.message p { margin: 0 0 .5em; }
+.call { color: #fff; }
+.call::before {
+  content: "";
+  display: inline-block;
+  margin-right: .6ch;
+  border: .28em solid transparent;
+  border-left: .42em solid var(--red);
+  border-right: 0;
+}
+
+.stamp {
+  position: relative;
+  z-index: 0;
+  display: inline-block;
+  padding: 0 .5ch;
+  color: var(--ground);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  white-space: nowrap;
+}
+.stamp::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -1px 0;
+  border-radius: 2px;
+  background: var(--red);
+  filter: url(#stamp-ink);
+}

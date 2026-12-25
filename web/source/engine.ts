@@ -1,0 +1,180 @@
+// The TypeScript side of game/exports.blood: loads the WebAssembly module and
+// turns its memory into named values.
+
+export type Phase = "playing" | "paused" | "over"
+const PHASES: Phase[] = ["playing", "paused", "over"]
+
+export const BUTTONS = {
+  left: 1,
+  right: 2,
+  softDrop: 4,
+  hardDrop: 8,
+  rotateClockwise: 16,
+  rotateCounterclockwise: 32,
+  hold: 64,
+} as const
+export type Button = keyof typeof BUTTONS
+
+export const STEP_MS = 5
+export const COLUMNS = 10
+export const VISIBLE_ROWS = 20
+export const HIDDEN_ROWS = 4
+export const ROWS = VISIBLE_ROWS + HIDDEN_ROWS
+export const STRIP_CAPACITY = 32
+export const STRIP_LOOKUP_LENGTH = 384
+export const PREVIEW_COUNT = 5
+
+export type SceneField = { name: string; type: "number" | "point"; count: number }
+
+/** The fields of `Scene` in game/scene.blood, in order. The shader has a uniform for each. */
+export const SCENE_FIELDS: SceneField[] = [
+  { name: "falling_centre", type: "point", count: 1 },
+  { name: "falling_cells", type: "point", count: 4 },
+  { name: "falling_visible", type: "number", count: 1 },
+  { name: "ghost_visible", type: "number", count: 1 },
+  { name: "ghost_cells", type: "point", count: 4 },
+  { name: "preview_kinds", type: "number", count: PREVIEW_COUNT },
+  { name: "preview_cells", type: "point", count: PREVIEW_COUNT * 4 },
+  { name: "strip_count", type: "number", count: 1 },
+  { name: "strip_edges", type: "number", count: STRIP_CAPACITY + 1 },
+]
+
+export type GameEvent =
+  | { type: "spawned" }
+  | { type: "shifted"; direction: number }
+  | { type: "rotated"; direction: number }
+  | { type: "held" }
+  | { type: "softDropped" }
+  | { type: "hardDropped"; distance: number }
+  | { type: "landed" }
+  | { type: "locked" }
+  | { type: "cleared"; rowCount: number; points: number; combo: number; backToBack: boolean }
+  | { type: "levelRaised"; level: number }
+  | { type: "gameEnded" }
+
+function decodeEvent(numbers: Int32Array): GameEvent | undefined {
+  const [code, first, second, third, fourth] = numbers
+  switch (code) {
+    case 1: return { type: "spawned" }
+    case 2: return { type: "shifted", direction: first }
+    case 3: return { type: "rotated", direction: first }
+    case 4: return { type: "held" }
+    case 5: return { type: "softDropped" }
+    case 6: return { type: "hardDropped", distance: first }
+    case 7: return { type: "landed" }
+    case 8: return { type: "locked" }
+    case 9: return { type: "cleared", rowCount: first, points: second, combo: third, backToBack: fourth === 1 }
+    case 10: return { type: "levelRaised", level: first }
+    case 11: return { type: "gameEnded" }
+    default: return undefined
+  }
+}
+
+export type Status = {
+  phase: Phase
+  score: number
+  clearedRows: number
+  level: number
+  heldKind: number
+  holdUsed: boolean
+}
+
+type Exports = {
+  memory: WebAssembly.Memory
+  blood_alloc(byteCount: number, alignment: number): number
+  bloodtris_world_size(): number
+  bloodtris_scene_size(): number
+  bloodtris_start(world: number, worldCount: number, seed: number): void
+  bloodtris_advance(world: number, worldCount: number, held: number, pressed: number, stepCount: number): void
+  bloodtris_toggle_pause(world: number, worldCount: number): void
+  bloodtris_draw(
+    world: number, worldCount: number, scene: number, sceneCount: number,
+    stackTexels: number, stackTexelsLength: number, stripLookup: number, stripLookupLength: number,
+  ): void
+  bloodtris_read_status(world: number, worldCount: number, status: number, statusLength: number): void
+  bloodtris_take_events(world: number, worldCount: number, numbers: number, numbersLength: number): number
+  bloodtris_debug_set_cell(world: number, worldCount: number, row: number, column: number, kind: number): void
+  bloodtris_debug_set_falling(
+    world: number, worldCount: number, kind: number, rotation: number, row: number, column: number,
+  ): void
+}
+
+const STATUS_LENGTH = 6
+const NUMBERS_PER_EVENT = 6
+const EVENT_CAPACITY = 64
+const STACK_TEXELS_LENGTH = COLUMNS * STRIP_CAPACITY * 4
+
+export type Engine = ReturnType<typeof createEngine>
+
+export async function loadEngine(address: string) {
+  const { instance } = await WebAssembly.instantiateStreaming(fetch(address))
+  return createEngine(instance.exports as unknown as Exports)
+}
+
+function createEngine(game: Exports) {
+  function allocate(byteCount: number): number {
+    const address = game.blood_alloc(byteCount, 16) >>> 0
+    if (!address) throw Error("the game ran out of memory")
+    return address
+  }
+
+  const world = allocate(game.bloodtris_world_size())
+  const scene = allocate(game.bloodtris_scene_size())
+  const stackTexels = allocate(STACK_TEXELS_LENGTH)
+  const stripLookup = allocate(STRIP_LOOKUP_LENGTH)
+  const status = allocate(STATUS_LENGTH * 4)
+  const eventNumbers = allocate(EVENT_CAPACITY * NUMBERS_PER_EVENT * 4)
+  new Uint8Array(game.memory.buffer, stackTexels, STACK_TEXELS_LENGTH).fill(0)
+
+  const sceneLength = SCENE_FIELDS.reduce((sum, field) => sum + field.count * (field.type === "point" ? 2 : 1), 0)
+  if (sceneLength * 4 !== game.bloodtris_scene_size()) {
+    throw Error(`scene layout differs: ${sceneLength * 4} bytes here, ${game.bloodtris_scene_size()} in the game`)
+  }
+
+  return {
+    start(seed: number) {
+      game.bloodtris_start(world, 1, seed)
+    },
+    advance(heldButtons: number, pressedButtons: number, stepCount: number) {
+      game.bloodtris_advance(world, 1, heldButtons, pressedButtons, stepCount)
+    },
+    togglePause() {
+      game.bloodtris_toggle_pause(world, 1)
+    },
+    /** Refreshes and returns the picture. The arrays are only valid until the next call. */
+    draw() {
+      game.bloodtris_draw(world, 1, scene, 1, stackTexels, STACK_TEXELS_LENGTH, stripLookup, STRIP_LOOKUP_LENGTH)
+      const memory = game.memory.buffer
+      return {
+        numbers: new Float32Array(memory, scene, sceneLength),
+        stackTexels: new Uint8Array(memory, stackTexels, STACK_TEXELS_LENGTH),
+        stripLookup: new Uint8Array(memory, stripLookup, STRIP_LOOKUP_LENGTH),
+      }
+    },
+    status(): Status {
+      game.bloodtris_read_status(world, 1, status, STATUS_LENGTH)
+      const [phase, score, clearedRows, level, heldKind, holdUsed] = new Int32Array(
+        game.memory.buffer, status, STATUS_LENGTH,
+      )
+      return { phase: PHASES[phase], score, clearedRows, level, heldKind, holdUsed: holdUsed === 1 }
+    },
+    takeEvents(): GameEvent[] {
+      const eventCount = game.bloodtris_take_events(world, 1, eventNumbers, EVENT_CAPACITY * NUMBERS_PER_EVENT)
+      const events: GameEvent[] = []
+      for (let i = 0; i < eventCount; i++) {
+        const address = eventNumbers + i * NUMBERS_PER_EVENT * 4
+        const event = decodeEvent(new Int32Array(game.memory.buffer, address, NUMBERS_PER_EVENT))
+        if (event) events.push(event)
+      }
+      return events
+    },
+    debugSetCell(row: number, column: number, kind: number) {
+      game.bloodtris_debug_set_cell(world, 1, row, column, kind)
+    },
+    debugSetFalling(kind: number, rotation: number, row: number, column: number) {
+      game.bloodtris_debug_set_falling(world, 1, kind, rotation, row, column)
+    },
+  }
+}
+
+export type Picture = ReturnType<Engine["draw"]>

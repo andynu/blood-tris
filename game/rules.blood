@@ -49,17 +49,21 @@ pub const QUEUE_CAPACITY: u64 = 14
 pub const EVENT_CAPACITY: u64 = 64
 
 /// Row and column of one cell, or a distance between two.
+@repr(C)
 @derive(Copy, Eq, Show, Default)
 pub struct Cell { pub row: i32, pub column: i32 }
 
 /// `row` and `column` place the top left of the piece's square turning box.
 /// `rotation` counts quarter turns clockwise.
+@repr(C)
 @derive(Copy, Eq, Show, Default)
 pub struct Piece { pub kind: u8, pub rotation: i32, pub row: i32, pub column: i32 }
 
+@repr(u32)
 @derive(Copy, Eq, Show)
 pub enum Phase { Playing, Paused, Over }
 
+@repr(C, u32)
 @derive(Copy, Eq, Show)
 pub enum Event {
     Spawned { piece: Piece },
@@ -76,6 +80,8 @@ pub enum Event {
     GameEnded,
 }
 
+/// `@repr(C)` because the whole game lives in memory that JavaScript allocates.
+@repr(C)
 pub struct Game {
     pub cells: [u8; 240],
     pub falling: Piece,
