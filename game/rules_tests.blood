@@ -1,0 +1,477 @@
+namespace bloodtris
+
+// ---- helpers ----
+
+/// A game with an empty board and one chosen piece falling. The queue is still real.
+fn game_with(kind: u8) -> Game {
+    let game = Game.new(1)
+    game.falling = Piece { kind, rotation: 0, row: HIDDEN_ROWS, column: 3 }
+    game.deepest_row = HIDDEN_ROWS
+    game.fall_progress = 0
+    game.lock_elapsed_ms = 0
+    game.forget_events()
+    game
+}
+
+/// Fill the bottom of the board from a picture. `#` is a filled cell.
+fn draw_floor(mut game: Game, picture: [str]) {
+    let first_row = ROWS - picture.len().to_i32()
+    for i in 0..picture.len() {
+        for column in 0..COLUMNS {
+            let filled = picture[i].byte(column.to_u64()) == '#'
+            game.cells[cell_index(first_row + i.to_i32(), column)] = if filled { KIND_J } else { EMPTY }
+        }
+    }
+}
+
+fn picture_of_row(game: Game, row: i32) -> str {
+    let picture = ""
+    for column in 0..COLUMNS {
+        picture.push(if game.kind_at(row, column) == EMPTY { "." } else { "#" })
+    }
+    picture
+}
+
+fn wait_ms(mut game: Game, duration_ms: u32) {
+    for _ in 0..(duration_ms / STEP_MS) { game.advance(0, 0) }
+}
+
+fn press(mut game: Game, button: u32) { game.advance(0, button) }
+
+fn count_locks(game: Game) -> u32 {
+    let lock_count: u32 = 0
+    for i in 0..game.event_count {
+        if game.events[i] is .Locked { .. } { lock_count += 1 }
+    }
+    lock_count
+}
+
+fn filled_cell_count(game: Game) -> u32 {
+    let filled_count: u32 = 0
+    for kind in game.cells {
+        if kind != EMPTY { filled_count += 1 }
+    }
+    filled_count
+}
+
+// ---- bag ----
+
+test "every bag holds each piece once" (seed: u64) {
+    let game = Game.new(seed)
+    let dealt: Vec<u8> = [game.falling.kind]
+    for _ in 0..20u32 { dealt.push(take_from_queue(mut game)) }
+    for bag in 0..3u64 {
+        let seen = [false; 8]
+        for i in 0..KIND_COUNT { seen[dealt[bag * KIND_COUNT + i].to_u64()] = true }
+        for kind in 1..=KIND_COUNT { assert seen[kind] }
+    }
+}
+
+test "one bag after another comes in a different order" {
+    let game = Game.new(6)
+    let dealt: Vec<u8> = [game.falling.kind]
+    for _ in 0..13u32 { dealt.push(take_from_queue(mut game)) }
+    let differs = false
+    for i in 0..KIND_COUNT {
+        if dealt[i] != dealt[KIND_COUNT + i] { differs = true }
+    }
+    assert differs
+}
+
+test "the queue always shows at least five pieces" {
+    let game = Game.new(3)
+    for _ in 0..30u32 {
+        take_from_queue(mut game)
+        assert game.queue_length >= 5
+    }
+}
+
+test "the same seed deals the same pieces and another seed does not" {
+    let first = Game.new(7)
+    let same = Game.new(7)
+    let other = Game.new(8)
+    let differs = false
+    for _ in 0..21u32 {
+        let kind = take_from_queue(mut first)
+        assert kind == take_from_queue(mut same)
+        if kind != take_from_queue(mut other) { differs = true }
+    }
+    assert differs
+}
+
+// ---- spawning ----
+
+test "a new piece is centred and already touching the visible board" {
+    let game = Game.new(2)
+    for kind in 1..=7u8 {
+        game.cells = [EMPTY; 240]
+        spawn(mut game, kind)
+        let lowest_row: i32 = 0
+        let leftmost_column = COLUMNS
+        for cell in piece_cells(game.falling) {
+            lowest_row = std.num.max(lowest_row, cell.row)
+            leftmost_column = std.num.min(leftmost_column, cell.column)
+        }
+        assert lowest_row == HIDDEN_ROWS
+        assert leftmost_column == (if kind == KIND_O { 4 } else { 3 })
+    }
+}
+
+// ---- shapes and turning ----
+
+test "pieces turn inside their box, and four turns bring them back" {
+    for kind in 1..=7u8 {
+        let piece = Piece { kind, rotation: 0, row: 0, column: 0 }
+        for rotation in 1..=4i32 {
+            for cell in piece_cells(Piece { rotation, ..piece }) {
+                assert cell.row >= 0 && cell.row < turning_box_size(kind)
+                assert cell.column >= 0 && cell.column < turning_box_size(kind)
+            }
+        }
+        assert piece_cells(piece) == piece_cells(Piece { rotation: 4, ..piece })
+    }
+}
+
+test "T points right after one clockwise turn" {
+    let cells = piece_cells(Piece { kind: KIND_T, rotation: 1, row: 0, column: 0 })
+    assert cells.any({ cell => cell == Cell { row: 0, column: 1 } })
+    assert cells.any({ cell => cell == Cell { row: 1, column: 1 } })
+    assert cells.any({ cell => cell == Cell { row: 2, column: 1 } })
+    assert cells.any({ cell => cell == Cell { row: 1, column: 2 } })
+}
+
+/// The published SRS table, written as (x right, y up) pairs.
+fn assert_kicks(kind: u8, from_rotation: i32, direction: i32, published: [i32; 10]) {
+    let kicks = wall_kicks(kind, from_rotation, direction)
+    for i in 0..5u64 {
+        assert kicks[i].column == published[2 * i]
+        assert -kicks[i].row == published[2 * i + 1]
+    }
+}
+
+test "kicks for J, L, S, T and Z match the published table" {
+    for kind in [KIND_J, KIND_L, KIND_S, KIND_T, KIND_Z] {
+        assert_kicks(kind, 0, 1, [0, 0, -1, 0, -1, 1, 0, -2, -1, -2])
+        assert_kicks(kind, 1, -1, [0, 0, 1, 0, 1, -1, 0, 2, 1, 2])
+        assert_kicks(kind, 1, 1, [0, 0, 1, 0, 1, -1, 0, 2, 1, 2])
+        assert_kicks(kind, 2, -1, [0, 0, -1, 0, -1, 1, 0, -2, -1, -2])
+        assert_kicks(kind, 2, 1, [0, 0, 1, 0, 1, 1, 0, -2, 1, -2])
+        assert_kicks(kind, 3, -1, [0, 0, -1, 0, -1, -1, 0, 2, -1, 2])
+        assert_kicks(kind, 3, 1, [0, 0, -1, 0, -1, -1, 0, 2, -1, 2])
+        assert_kicks(kind, 0, -1, [0, 0, 1, 0, 1, 1, 0, -2, 1, -2])
+    }
+}
+
+test "kicks for I match the published table" {
+    assert_kicks(KIND_I, 0, 1, [0, 0, -2, 0, 1, 0, -2, -1, 1, 2])
+    assert_kicks(KIND_I, 1, -1, [0, 0, 2, 0, -1, 0, 2, 1, -1, -2])
+    assert_kicks(KIND_I, 1, 1, [0, 0, -1, 0, 2, 0, -1, 2, 2, -1])
+    assert_kicks(KIND_I, 2, -1, [0, 0, 1, 0, -2, 0, 1, -2, -2, 1])
+    assert_kicks(KIND_I, 2, 1, [0, 0, 2, 0, -1, 0, 2, 1, -1, -2])
+    assert_kicks(KIND_I, 3, -1, [0, 0, -2, 0, 1, 0, -2, -1, 1, 2])
+    assert_kicks(KIND_I, 3, 1, [0, 0, 1, 0, -2, 0, 1, -2, -2, 1])
+    assert_kicks(KIND_I, 0, -1, [0, 0, -1, 0, 2, 0, -1, 2, 2, -1])
+}
+
+test "a turn against the wall kicks the piece inward" {
+    let game = game_with(KIND_T)
+    game.falling = Piece { kind: KIND_T, rotation: 1, row: 10, column: -1 }
+    assert game.fits(game.falling)
+    press(mut game, BUTTON_ROTATE_CLOCKWISE)
+    assert game.falling == Piece { kind: KIND_T, rotation: 2, row: 10, column: 0 }
+}
+
+test "a turn with no room does nothing" {
+    let game = game_with(KIND_I)
+    draw_floor(mut game, [
+        "####.#####", "####.#####", "####.#####", "####.#####", "####.#####", "####.#####", "####.#####", "####.#####",
+    ])
+    let wedged = Piece { kind: KIND_I, rotation: 1, row: ROWS - 4, column: 2 }
+    game.falling = wedged
+    press(mut game, BUTTON_ROTATE_CLOCKWISE)
+    assert game.falling == wedged
+}
+
+// ---- moving ----
+
+test "a tap moves one column, and walls stop the piece" {
+    let game = game_with(KIND_O)
+    press(mut game, BUTTON_LEFT)
+    assert game.falling.column == 2
+    for _ in 0..12u32 { press(mut game, BUTTON_LEFT) }
+    assert game.falling.column == 0
+    for _ in 0..12u32 { press(mut game, BUTTON_RIGHT) }
+    assert game.falling.column == COLUMNS - 2
+}
+
+test "holding a direction waits, then repeats" {
+    let game = game_with(KIND_O)
+    game.falling.column = 0
+    game.advance(BUTTON_RIGHT, BUTTON_RIGHT)
+    assert game.falling.column == 1
+    let waited_ms = STEP_MS
+    while waited_ms < REPEAT_DELAY_MS - STEP_MS {
+        game.advance(BUTTON_RIGHT, 0)
+        waited_ms += STEP_MS
+        assert game.falling.column == 1
+    }
+    game.advance(BUTTON_RIGHT, 0)
+    assert game.falling.column == 2
+    for _ in 0..(REPEAT_INTERVAL_MS / STEP_MS) { game.advance(BUTTON_RIGHT, 0) }
+    assert game.falling.column == 3
+}
+
+test "the newest direction wins, and letting go returns to the other" {
+    let game = game_with(KIND_O)
+    game.advance(BUTTON_LEFT, BUTTON_LEFT)
+    game.advance(BUTTON_LEFT | BUTTON_RIGHT, BUTTON_RIGHT)
+    assert game.falling.column == 3
+    game.advance(BUTTON_LEFT, 0)
+    assert game.falling.column == 2
+}
+
+// ---- falling ----
+
+test "a piece falls one row each interval" {
+    let game = game_with(KIND_O)
+    wait_ms(mut game, 995)
+    assert game.falling.row == HIDDEN_ROWS
+    wait_ms(mut game, 5)
+    assert game.falling.row == HIDDEN_ROWS + 1
+}
+
+test "falling gets faster at every level up to 20" {
+    for level in 1..20u32 { assert fall_interval_us(level + 1) < fall_interval_us(level) }
+    assert fall_interval_us(99) == fall_interval_us(20)
+}
+
+test "soft drop is twenty times faster and pays one point a row" {
+    let game = game_with(KIND_O)
+    for _ in 0..(100 / STEP_MS) { game.advance(BUTTON_SOFT_DROP, 0) }
+    assert game.falling.row == HIDDEN_ROWS + 2
+    assert game.score == 2
+}
+
+test "hard drop lands on the ghost, pays two points a row and locks at once" {
+    let game = game_with(KIND_O)
+    let landing = game.landing_piece()
+    assert landing.row == ROWS - 2
+    let distance = (landing.row - game.falling.row).to_u32()
+    press(mut game, BUTTON_HARD_DROP)
+    assert game.score == 2 * distance
+    assert count_locks(game) == 1
+    for cell in piece_cells(landing) { assert game.kind_at(cell.row, cell.column) == KIND_O }
+}
+
+// ---- lock delay ----
+
+fn grounded_game() -> Game {
+    let game = game_with(KIND_O)
+    game.falling.row = ROWS - 2
+    game.deepest_row = ROWS - 2
+    game
+}
+
+test "a resting piece locks after the delay and not before" {
+    let game = grounded_game()
+    wait_ms(mut game, LOCK_DELAY_MS - STEP_MS)
+    assert count_locks(game) == 0
+    wait_ms(mut game, STEP_MS)
+    assert count_locks(game) == 1
+}
+
+test "moving restarts the lock delay" {
+    let game = grounded_game()
+    wait_ms(mut game, LOCK_DELAY_MS - STEP_MS)
+    press(mut game, BUTTON_LEFT)
+    wait_ms(mut game, LOCK_DELAY_MS - 2 * STEP_MS)
+    assert count_locks(game) == 0
+    wait_ms(mut game, STEP_MS)
+    assert count_locks(game) == 1
+}
+
+test "moving cannot postpone the lock forever" {
+    let game = grounded_game()
+    let move_count: u32 = 0
+    while count_locks(game) == 0 && move_count < 1000 {
+        press(mut game, if move_count % 2 == 0 { BUTTON_LEFT } else { BUTTON_RIGHT })
+        wait_ms(mut game, 100)
+        move_count += 1
+    }
+    assert move_count > LOCK_RESET_LIMIT
+    assert move_count < LOCK_RESET_LIMIT + 10
+}
+
+test "falling to a new depth gives the resets back" {
+    let game = grounded_game()
+    game.lock_reset_count = LOCK_RESET_LIMIT
+    game.falling.row = ROWS - 3
+    game.deepest_row = ROWS - 3
+    assert fall_one_row(mut game)
+    assert game.lock_reset_count == 0
+}
+
+// ---- clearing and scoring ----
+
+test "a full row disappears and the rows above come down" {
+    let game = game_with(KIND_I)
+    draw_floor(mut game, ["##........", "#.#.......", "#.........", "####....##", "#.#.#.#.#."])
+    game.falling = Piece { kind: KIND_I, rotation: 0, row: 8, column: 4 }
+    press(mut game, BUTTON_HARD_DROP)
+    assert game.cleared_row_total == 1
+    assert picture_of_row(game, ROWS - 1) == "#.#.#.#.#."
+    assert picture_of_row(game, ROWS - 2) == "#........."
+    assert picture_of_row(game, ROWS - 3) == "#.#......."
+    assert picture_of_row(game, ROWS - 4) == "##........"
+    assert picture_of_row(game, ROWS - 5) == ".........."
+}
+
+test "rows clear when they are not next to each other" {
+    let game = game_with(KIND_I)
+    draw_floor(mut game, [".#########", ".####.####", ".#########", ".#.#.#.#.#"])
+    game.falling = Piece { kind: KIND_I, rotation: 1, row: 10, column: -2 }
+    press(mut game, BUTTON_HARD_DROP)
+    assert game.cleared_row_total == 2
+    assert picture_of_row(game, ROWS - 1) == "##.#.#.#.#"
+    assert picture_of_row(game, ROWS - 2) == "#####.####"
+    assert picture_of_row(game, ROWS - 3) == ".........."
+    let reported_mask: u32 = 0
+    for i in 0..game.event_count {
+        if game.events[i] is .Cleared { row_mask, .. } { reported_mask = row_mask }
+    }
+    assert reported_mask == (1u32 << 20) | (1u32 << 22)
+}
+
+/// Clear `row_count` rows with an upright I dropped down the left edge, and return the points.
+fn points_for_clear(mut game: Game, row_count: u64) -> u32 {
+    game.cells = [EMPTY; 240]
+    for i in 0..4u64 {
+        for column in 1..COLUMNS { game.cells[cell_index(ROWS - 4 + i.to_i32(), column)] = KIND_J }
+        // A second hole keeps the row from clearing.
+        if i >= row_count { game.cells[cell_index(ROWS - 4 + i.to_i32(), 2)] = EMPTY }
+    }
+    game.falling = Piece { kind: KIND_I, rotation: 1, row: ROWS - 4, column: -2 }
+    let score_before = game.score
+    press(mut game, BUTTON_HARD_DROP)
+    game.score - score_before
+}
+
+test "one to four rows pay 100, 300, 500 and 800" {
+    let expected: [u32; 4] = [100, 300, 500, 800]
+    for i in 0..4u64 {
+        let game = game_with(KIND_I)
+        assert points_for_clear(mut game, i + 1) == expected[i]
+    }
+}
+
+test "points are multiplied by the level" {
+    let game = game_with(KIND_I)
+    game.level = 3
+    game.cleared_row_total = 20
+    assert points_for_clear(mut game, 2) == 900
+}
+
+test "clears in a row build a combo, and a lock without one ends it" {
+    let game = game_with(KIND_I)
+    assert points_for_clear(mut game, 1) == 100
+    assert points_for_clear(mut game, 1) == 150
+    assert points_for_clear(mut game, 1) == 200
+    assert points_for_clear(mut game, 0) == 0
+    assert game.combo == 0
+    assert points_for_clear(mut game, 1) == 100
+}
+
+test "four rows straight after four rows pay half as much again" {
+    let game = game_with(KIND_I)
+    assert points_for_clear(mut game, 4) == 800
+    points_for_clear(mut game, 0)
+    assert points_for_clear(mut game, 4) == 1200
+    points_for_clear(mut game, 1)
+    points_for_clear(mut game, 0)
+    assert points_for_clear(mut game, 4) == 800
+}
+
+test "ten rows raise the level" {
+    let game = game_with(KIND_I)
+    points_for_clear(mut game, 4)
+    points_for_clear(mut game, 4)
+    assert game.level == 1
+    points_for_clear(mut game, 2)
+    assert game.level == 2
+}
+
+// ---- hold ----
+
+test "hold stores a piece once per turn, then swaps" {
+    let game = Game.new(5)
+    let first_kind = game.falling.kind
+    let second_kind = game.queue[0]
+    press(mut game, BUTTON_HOLD)
+    assert game.held_kind == first_kind && game.falling.kind == second_kind
+    press(mut game, BUTTON_HOLD)
+    assert game.held_kind == first_kind && game.falling.kind == second_kind
+    press(mut game, BUTTON_HARD_DROP)
+    press(mut game, BUTTON_ROTATE_CLOCKWISE)
+    let third_kind = game.falling.kind
+    press(mut game, BUTTON_HOLD)
+    assert game.held_kind == third_kind && game.falling.kind == first_kind
+    assert game.falling.rotation == 0
+}
+
+// ---- ending, pausing, repeating ----
+
+test "stacking to the top ends the game, and nothing moves after" {
+    let game = Game.new(4)
+    let drop_count: u32 = 0
+    while game.phase == .Playing && drop_count < 100 {
+        press(mut game, BUTTON_HARD_DROP)
+        drop_count += 1
+    }
+    assert game.phase == .Over
+    assert drop_count < 30
+    let ended = game.clone()
+    wait_ms(mut game, 2000)
+    press(mut game, BUTTON_HOLD)
+    press(mut game, BUTTON_HARD_DROP)
+    assert game.cells == ended.cells && game.score == ended.score
+    assert game.held_kind == ended.held_kind
+}
+
+test "locking entirely above the visible board ends the game" {
+    let game = game_with(KIND_O)
+    for row in HIDDEN_ROWS..ROWS { game.cells[cell_index(row, 0)] = KIND_J }
+    game.falling = Piece { kind: KIND_O, rotation: 0, row: 2, column: 0 }
+    press(mut game, BUTTON_HARD_DROP)
+    assert game.phase == .Over
+}
+
+test "a paused game stands still" {
+    let game = game_with(KIND_O)
+    game.toggle_pause()
+    let paused = game.clone()
+    wait_ms(mut game, 5000)
+    press(mut game, BUTTON_LEFT)
+    press(mut game, BUTTON_HOLD)
+    assert game.falling == paused.falling
+    assert game.held_kind == EMPTY
+    game.toggle_pause()
+    wait_ms(mut game, 1000)
+    assert game.falling.row == paused.falling.row + 1
+}
+
+test "random play keeps the rules" (seed: u64) {
+    let game = Game.new(seed)
+    let locked_piece_count: u32 = 0
+    for step_index in 0..40000u64 {
+        if game.phase != .Playing { break }
+        let choice = std.rand.splitmix_word(seed + 100, step_index)
+        let button: u32 = if choice % 12 == 0 { 1u32 << (choice / 12 % 7).to_u32() } else { 0 }
+        game.advance((choice / 1000 % 8).to_u32(), button)
+        locked_piece_count += count_locks(game)
+        game.forget_events()
+        assert full_rows(game) == 0
+        assert game.phase == .Over || game.fits(game.falling)
+        assert filled_cell_count(game) == 4 * locked_piece_count - 10 * game.cleared_row_total
+    }
+    assert locked_piece_count > 10
+}

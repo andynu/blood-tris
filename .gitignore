@@ -1,0 +1,4 @@
+.blood/
+.playwright-mcp/
+.DS_Store
+/dist/

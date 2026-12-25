@@ -1,0 +1,530 @@
+/// The rules: a deterministic falling-block game that knows nothing about drawing.
+///
+/// Time moves in fixed steps of `STEP_MS`. The same seed and the same buttons
+/// always give the same game. Everything worth showing or hearing is reported
+/// as an `Event`; effects read those and can never change the board.
+namespace bloodtris
+
+pub const COLUMNS: i32 = 10
+pub const VISIBLE_ROWS: i32 = 20
+/// Rows above the visible board, where pieces appear.
+pub const HIDDEN_ROWS: i32 = 4
+pub const ROWS: i32 = 24
+pub const CELL_COUNT: u64 = 240
+pub const CELLS_PER_PIECE: u64 = 4
+
+/// Row 0 is the top hidden row. Row `ROWS - 1` is the floor.
+pub const SPAWN_ROW: i32 = 2
+
+pub const STEP_MS: u32 = 5
+pub const REPEAT_DELAY_MS: u32 = 165
+pub const REPEAT_INTERVAL_MS: u32 = 35
+pub const LOCK_DELAY_MS: u32 = 500
+/// Moves and turns that may restart the lock delay before the piece falls further.
+pub const LOCK_RESET_LIMIT: u32 = 15
+pub const SOFT_DROP_SPEEDUP: u32 = 20
+pub const ROWS_PER_LEVEL: u32 = 10
+
+/// A board cell holds `EMPTY` or the kind of the piece that filled it.
+pub const EMPTY: u8 = 0
+pub const KIND_I: u8 = 1
+pub const KIND_O: u8 = 2
+pub const KIND_T: u8 = 3
+pub const KIND_S: u8 = 4
+pub const KIND_Z: u8 = 5
+pub const KIND_J: u8 = 6
+pub const KIND_L: u8 = 7
+pub const KIND_COUNT: u64 = 7
+
+/// Buttons arrive as bit masks: which are held, and which went down since the last step.
+pub const BUTTON_LEFT: u32 = 1
+pub const BUTTON_RIGHT: u32 = 2
+pub const BUTTON_SOFT_DROP: u32 = 4
+pub const BUTTON_HARD_DROP: u32 = 8
+pub const BUTTON_ROTATE_CLOCKWISE: u32 = 16
+pub const BUTTON_ROTATE_COUNTERCLOCKWISE: u32 = 32
+pub const BUTTON_HOLD: u32 = 64
+
+pub const QUEUE_CAPACITY: u64 = 14
+pub const EVENT_CAPACITY: u64 = 64
+
+/// Row and column of one cell, or a distance between two.
+@derive(Copy, Eq, Show, Default)
+pub struct Cell { pub row: i32, pub column: i32 }
+
+/// `row` and `column` place the top left of the piece's square turning box.
+/// `rotation` counts quarter turns clockwise.
+@derive(Copy, Eq, Show, Default)
+pub struct Piece { pub kind: u8, pub rotation: i32, pub row: i32, pub column: i32 }
+
+@derive(Copy, Eq, Show)
+pub enum Phase { Playing, Paused, Over }
+
+@derive(Copy, Eq, Show)
+pub enum Event {
+    Spawned { piece: Piece },
+    Shifted { direction: i32 },
+    Rotated { direction: i32 },
+    Held,
+    SoftDropped,
+    HardDropped { piece: Piece, distance: i32 },
+    Landed { piece: Piece },
+    Locked { piece: Piece },
+    /// Bit `row` of `row_mask` is set for every row removed, numbered before removal.
+    Cleared { row_mask: u32, row_count: u32, points: u32, combo: u32, back_to_back: bool },
+    LevelRaised { level: u32 },
+    GameEnded,
+}
+
+pub struct Game {
+    pub cells: [u8; 240],
+    pub falling: Piece,
+    pub held_kind: u8,
+    pub hold_used: bool,
+    pub queue: [u8; 14],
+    pub queue_length: u64,
+    pub phase: Phase,
+    pub score: u32,
+    pub cleared_row_total: u32,
+    pub level: u32,
+    /// Consecutive locks that cleared a row. The first of them counts as 1.
+    pub combo: u32,
+    /// Whether the last clear was four rows, so another earns the bonus.
+    pub four_row_streak: bool,
+    pub events: [Event; 64],
+    pub event_count: u64,
+
+    seed: u64,
+    bags_dealt: u64,
+    /// Millionths of a row fallen since the last whole row.
+    fall_progress: u32,
+    lock_elapsed_ms: u32,
+    lock_reset_count: u32,
+    deepest_row: i32,
+    shift_direction: i32,
+    shift_charge_ms: u32,
+}
+
+pub fn Game.new(seed: u64) -> Game {
+    let game = Game {
+        cells: [EMPTY; 240], falling: Piece.default(), held_kind: EMPTY, hold_used: false,
+        queue: [EMPTY; 14], queue_length: 0, phase: .Playing, score: 0, cleared_row_total: 0,
+        level: 1, combo: 0, four_row_streak: false, events: [.Held; 64], event_count: 0, seed,
+        bags_dealt: 0, fall_progress: 0, lock_elapsed_ms: 0, lock_reset_count: 0, deepest_row: 0,
+        shift_direction: 0, shift_charge_ms: 0,
+    }
+    spawn_from_queue(mut game)
+    game
+}
+
+// ---- shapes ----
+
+/// Side of the square box a piece turns inside.
+pub fn turning_box_size(kind: u8) -> i32 {
+    match kind {
+        1u8 => 4
+        2u8 => 2
+        _ => 3
+    }
+}
+
+/// Cells of an unturned piece, as (row, column) inside its turning box.
+fn unturned_cells(kind: u8) -> [Cell; 4] {
+    let rows_and_columns: [i32; 8] = match kind {
+        1u8 => [1, 0, 1, 1, 1, 2, 1, 3]
+        2u8 => [0, 0, 0, 1, 1, 0, 1, 1]
+        3u8 => [0, 1, 1, 0, 1, 1, 1, 2]
+        4u8 => [0, 1, 0, 2, 1, 0, 1, 1]
+        5u8 => [0, 0, 0, 1, 1, 1, 1, 2]
+        6u8 => [0, 0, 1, 0, 1, 1, 1, 2]
+        _ => [0, 2, 1, 0, 1, 1, 1, 2]
+    }
+    let cells = [Cell.default(); 4]
+    for i in 0..CELLS_PER_PIECE {
+        cells[i] = Cell { row: rows_and_columns[2 * i], column: rows_and_columns[2 * i + 1] }
+    }
+    cells
+}
+
+/// Board cells covered by a piece. Some may lie outside the board.
+pub fn piece_cells(piece: Piece) -> [Cell; 4] {
+    let cells = unturned_cells(piece.kind)
+    let last = turning_box_size(piece.kind) - 1
+    for i in 0..CELLS_PER_PIECE {
+        let turned = cells[i]
+        for _ in 0..piece.rotation {
+            turned = Cell { row: turned.column, column: last - turned.row }
+        }
+        cells[i] = Cell { row: turned.row + piece.row, column: turned.column + piece.column }
+    }
+    cells
+}
+
+/// Places to try, in order, when turning. Positive rows are lower on the board.
+/// These are the Super Rotation System tables.
+pub fn wall_kicks(kind: u8, from_rotation: i32, direction: i32) -> [Cell; 5] {
+    if kind == KIND_O { return [Cell.default(); 5] }
+    let turn = if direction > 0 { from_rotation } else { from_rotation + 4 }
+    if kind == KIND_I {
+        // (column, upward row) pairs. The eight turns share two tables and their opposites.
+        let (pairs, sign): ([i32; 10], i32) = match turn {
+            0i32 | 7i32 => ([0, 0, -2, 0, 1, 0, -2, -1, 1, 2], 1)
+            2i32 | 5i32 => ([0, 0, -2, 0, 1, 0, -2, -1, 1, 2], -1)
+            1i32 | 4i32 => ([0, 0, -1, 0, 2, 0, -1, 2, 2, -1], 1)
+            _ => ([0, 0, -1, 0, 2, 0, -1, 2, 2, -1], -1)
+        }
+        return kicks_from_pairs(pairs, sign)
+    }
+    let (pairs, sign): ([i32; 10], i32) = match turn {
+        0i32 | 6i32 => ([0, 0, -1, 0, -1, 1, 0, -2, -1, -2], 1)
+        1i32 | 5i32 => ([0, 0, -1, 0, -1, 1, 0, -2, -1, -2], -1)
+        2i32 | 4i32 => ([0, 0, 1, 0, 1, 1, 0, -2, 1, -2], 1)
+        _ => ([0, 0, 1, 0, 1, 1, 0, -2, 1, -2], -1)
+    }
+    kicks_from_pairs(pairs, sign)
+}
+
+fn kicks_from_pairs(pairs: [i32; 10], sign: i32) -> [Cell; 5] {
+    let kicks = [Cell.default(); 5]
+    for i in 0..5u64 {
+        kicks[i] = Cell { row: -sign * pairs[2 * i + 1], column: sign * pairs[2 * i] }
+    }
+    kicks
+}
+
+// ---- board ----
+
+pub fn cell_index(row: i32, column: i32) -> u64 { (row * COLUMNS + column).to_u64() }
+
+pub fn is_inside(row: i32, column: i32) -> bool {
+    row >= 0 && row < ROWS && column >= 0 && column < COLUMNS
+}
+
+/// The kind at a cell. Outside the board counts as empty.
+pub fn Game.kind_at(game: Game, row: i32, column: i32) -> u8 {
+    if is_inside(row, column) { game.cells[cell_index(row, column)] } else { EMPTY }
+}
+
+pub fn Game.fits(game: Game, piece: Piece) -> bool {
+    for cell in piece_cells(piece) {
+        if !is_inside(cell.row, cell.column) { return false }
+        if game.cells[cell_index(cell.row, cell.column)] != EMPTY { return false }
+    }
+    true
+}
+
+pub fn Game.is_grounded(game: Game) -> bool {
+    !game.fits(Piece { row: game.falling.row + 1, ..game.falling })
+}
+
+/// Where the falling piece would come to rest. This is the ghost piece.
+pub fn Game.landing_piece(game: Game) -> Piece {
+    let landing = game.falling
+    while game.fits(Piece { row: landing.row + 1, ..landing }) { landing.row += 1 }
+    landing
+}
+
+// ---- pieces arriving ----
+
+fn emit(mut game: Game, event: Event) {
+    if game.event_count < EVENT_CAPACITY {
+        game.events[game.event_count] = event
+        game.event_count += 1
+    }
+}
+
+/// Every seven pieces are one of each kind, in a shuffled order.
+fn deal_bag(mut game: Game) {
+    let bag: [u8; 7] = [KIND_I, KIND_O, KIND_T, KIND_S, KIND_Z, KIND_J, KIND_L]
+    for i in 0..(KIND_COUNT - 1) {
+        let remaining = KIND_COUNT - i
+        let draw = std.rand.splitmix_word(game.seed, game.bags_dealt * KIND_COUNT + i)
+        let chosen = i + draw % remaining
+        let swapped = bag[i]
+        bag[i] = bag[chosen]
+        bag[chosen] = swapped
+    }
+    game.bags_dealt += 1
+    for kind in bag {
+        game.queue[game.queue_length] = kind
+        game.queue_length += 1
+    }
+}
+
+fn take_from_queue(mut game: Game) -> u8 {
+    if game.queue_length <= KIND_COUNT { deal_bag(mut game) }
+    if game.queue_length <= KIND_COUNT { deal_bag(mut game) }
+    let kind = game.queue[0]
+    game.queue_length -= 1
+    for i in 0..game.queue_length { game.queue[i] = game.queue[i + 1] }
+    kind
+}
+
+fn spawn(mut game: Game, kind: u8) {
+    let column = (COLUMNS - turning_box_size(kind)) / 2
+    game.falling = Piece { kind, rotation: 0, row: SPAWN_ROW, column }
+    game.fall_progress = 0
+    game.lock_elapsed_ms = 0
+    game.lock_reset_count = 0
+    game.deepest_row = SPAWN_ROW
+    if !game.fits(game.falling) {
+        end_game(mut game)
+        return
+    }
+    emit(mut game, .Spawned { piece: game.falling })
+    // Show the piece right away instead of leaving it above the board.
+    let _ = fall_one_row(mut game)
+}
+
+fn spawn_from_queue(mut game: Game) {
+    let kind = take_from_queue(mut game)
+    spawn(mut game, kind)
+}
+
+fn end_game(mut game: Game) {
+    game.phase = .Over
+    emit(mut game, .GameEnded)
+}
+
+// ---- moving ----
+
+/// A move or turn restarts the lock delay, up to a limit.
+fn delay_lock(mut game: Game) {
+    if game.lock_elapsed_ms > 0 && game.lock_reset_count < LOCK_RESET_LIMIT {
+        game.lock_elapsed_ms = 0
+        game.lock_reset_count += 1
+    }
+}
+
+fn shift(mut game: Game, direction: i32) {
+    let moved = Piece { column: game.falling.column + direction, ..game.falling }
+    if !game.fits(moved) { return }
+    game.falling = moved
+    delay_lock(mut game)
+    emit(mut game, .Shifted { direction })
+}
+
+fn rotate(mut game: Game, direction: i32) {
+    let from_rotation = game.falling.rotation
+    let turned = Piece { rotation: (from_rotation + direction + 4) % 4, ..game.falling }
+    for kick in wall_kicks(game.falling.kind, from_rotation, direction) {
+        let kicked = Piece { row: turned.row + kick.row, column: turned.column + kick.column, ..turned }
+        if game.fits(kicked) {
+            game.falling = kicked
+            delay_lock(mut game)
+            emit(mut game, .Rotated { direction })
+            return
+        }
+    }
+}
+
+fn fall_one_row(mut game: Game) -> bool {
+    if game.is_grounded() { return false }
+    game.falling.row += 1
+    if game.falling.row > game.deepest_row {
+        game.deepest_row = game.falling.row
+        game.lock_elapsed_ms = 0
+        game.lock_reset_count = 0
+    }
+    if game.is_grounded() { emit(mut game, .Landed { piece: game.falling }) }
+    true
+}
+
+fn swap_held(mut game: Game) {
+    if game.hold_used { return }
+    let released_kind = game.held_kind
+    game.held_kind = game.falling.kind
+    emit(mut game, .Held)
+    if released_kind == EMPTY { spawn_from_queue(mut game) } else { spawn(mut game, released_kind) }
+    game.hold_used = true
+}
+
+fn drop_to_floor(mut game: Game) {
+    let landing = game.landing_piece()
+    let distance = landing.row - game.falling.row
+    game.falling = landing
+    game.score += 2 * distance.to_u32()
+    emit(mut game, .HardDropped { piece: landing, distance })
+    lock_falling_piece(mut game)
+}
+
+/// A held direction moves once, waits, then repeats. The newest press wins.
+fn shift_from_buttons(mut game: Game, held_buttons: u32, pressed_buttons: u32) {
+    let pressed_direction: i32 = if pressed_buttons & BUTTON_RIGHT != 0 { 1 }
+        else if pressed_buttons & BUTTON_LEFT != 0 { -1 }
+        else { 0 }
+    if pressed_direction != 0 {
+        game.shift_direction = pressed_direction
+        game.shift_charge_ms = 0
+        shift(mut game, pressed_direction)
+    }
+    let holds_left = held_buttons & BUTTON_LEFT != 0
+    let holds_right = held_buttons & BUTTON_RIGHT != 0
+    let still_holding = (game.shift_direction < 0 && holds_left) || (game.shift_direction > 0 && holds_right)
+    if !still_holding {
+        let other_direction: i32 = if holds_left { -1 } else if holds_right { 1 } else { 0 }
+        game.shift_direction = other_direction
+        game.shift_charge_ms = 0
+        if other_direction != 0 { shift(mut game, other_direction) }
+        return
+    }
+    game.shift_charge_ms += STEP_MS
+    if game.shift_charge_ms >= REPEAT_DELAY_MS {
+        game.shift_charge_ms -= REPEAT_INTERVAL_MS
+        shift(mut game, game.shift_direction)
+    }
+}
+
+// ---- falling and locking ----
+
+/// Time to fall one row, from the usual curve (0.8 - 0.007(level - 1))^(level - 1) seconds.
+pub fn fall_interval_us(level: u32) -> u32 {
+    let intervals: [u32; 20] = [
+        1000000, 793000, 617796, 472729, 355197, 262004, 189677, 134735, 93882, 64152,
+        42976, 28218, 18153, 11439, 7059, 4264, 2520, 1457, 824, 455,
+    ]
+    let clamped_level = std.num.clamp(level, 1, 20)
+    intervals[(clamped_level - 1).to_u64()]
+}
+
+const MILLIONTHS_PER_ROW: u32 = 1000000
+
+fn apply_gravity(mut game: Game, soft_dropping: bool) {
+    let interval_us = fall_interval_us(game.level)
+    if soft_dropping { interval_us = std.num.max(interval_us / SOFT_DROP_SPEEDUP, 1) }
+    // At the top speeds a piece crosses the whole board in one step, and no more than that.
+    let rows_in_millionths = STEP_MS.to_u64() * 1000 * MILLIONTHS_PER_ROW.to_u64() / interval_us.to_u64()
+    let whole_board = (ROWS * 1000000).to_u64()
+    game.fall_progress += std.num.min(rows_in_millionths, whole_board).to_u32()
+    while game.fall_progress >= MILLIONTHS_PER_ROW {
+        game.fall_progress -= MILLIONTHS_PER_ROW
+        if !fall_one_row(mut game) {
+            game.fall_progress = 0
+            return
+        }
+        if soft_dropping {
+            game.score += 1
+            emit(mut game, .SoftDropped)
+        }
+    }
+}
+
+fn run_lock_delay(mut game: Game) {
+    if !game.is_grounded() { return }
+    game.lock_elapsed_ms += STEP_MS
+    if game.lock_elapsed_ms >= LOCK_DELAY_MS { lock_falling_piece(mut game) }
+}
+
+fn lock_falling_piece(mut game: Game) {
+    let locked = game.falling
+    let entirely_hidden = true
+    for cell in piece_cells(locked) {
+        game.cells[cell_index(cell.row, cell.column)] = locked.kind
+        if cell.row >= HIDDEN_ROWS { entirely_hidden = false }
+    }
+    emit(mut game, .Locked { piece: locked })
+    let row_mask = full_rows(game)
+    if row_mask == 0 {
+        game.combo = 0
+        if entirely_hidden {
+            end_game(mut game)
+            return
+        }
+    } else {
+        remove_rows(mut game, row_mask)
+        award_clear(mut game, row_mask)
+    }
+    game.hold_used = false
+    spawn_from_queue(mut game)
+}
+
+// ---- clearing and scoring ----
+
+fn row_bit(row: i32) -> u32 { 1u32 << row.to_u32() }
+
+fn full_rows(game: Game) -> u32 {
+    let row_mask: u32 = 0
+    for row in 0..ROWS {
+        let is_full = true
+        for column in 0..COLUMNS {
+            if game.cells[cell_index(row, column)] == EMPTY { is_full = false }
+        }
+        if is_full { row_mask |= row_bit(row) }
+    }
+    row_mask
+}
+
+fn remove_rows(mut game: Game, row_mask: u32) {
+    let target_row = ROWS - 1
+    for distance_from_floor in 0..ROWS {
+        let source_row = ROWS - 1 - distance_from_floor
+        if row_mask & row_bit(source_row) != 0 { continue }
+        for column in 0..COLUMNS {
+            game.cells[cell_index(target_row, column)] = game.cells[cell_index(source_row, column)]
+        }
+        target_row -= 1
+    }
+    for row in 0..=target_row {
+        for column in 0..COLUMNS { game.cells[cell_index(row, column)] = EMPTY }
+    }
+}
+
+pub fn count_rows(row_mask: u32) -> u32 {
+    let row_count: u32 = 0
+    for row in 0..ROWS {
+        if row_mask & row_bit(row) != 0 { row_count += 1 }
+    }
+    row_count
+}
+
+fn award_clear(mut game: Game, row_mask: u32) {
+    let row_count = count_rows(row_mask)
+    let is_four = row_count == 4
+    let back_to_back = is_four && game.four_row_streak
+    let base_points: u32 = match row_count {
+        1u32 => 100
+        2u32 => 300
+        3u32 => 500
+        _ => 800
+    }
+    if back_to_back { base_points = base_points * 3 / 2 }
+    game.combo += 1
+    let points = (base_points + 50 * (game.combo - 1)) * game.level
+    game.score += points
+    game.four_row_streak = is_four
+    game.cleared_row_total += row_count
+    emit(mut game, .Cleared { row_mask, row_count, points, combo: game.combo, back_to_back })
+    let level = 1 + game.cleared_row_total / ROWS_PER_LEVEL
+    if level > game.level {
+        game.level = level
+        emit(mut game, .LevelRaised { level })
+    }
+}
+
+// ---- time ----
+
+/// Advance the game by one step of `STEP_MS`.
+pub fn Game.advance(mut game: Game, held_buttons: u32, pressed_buttons: u32) {
+    if game.phase != .Playing { return }
+    if pressed_buttons & BUTTON_HOLD != 0 { swap_held(mut game) }
+    if game.phase != .Playing { return }
+    if pressed_buttons & BUTTON_ROTATE_CLOCKWISE != 0 { rotate(mut game, 1) }
+    if pressed_buttons & BUTTON_ROTATE_COUNTERCLOCKWISE != 0 { rotate(mut game, -1) }
+    shift_from_buttons(mut game, held_buttons, pressed_buttons)
+    if pressed_buttons & BUTTON_HARD_DROP != 0 {
+        drop_to_floor(mut game)
+        return
+    }
+    apply_gravity(mut game, held_buttons & BUTTON_SOFT_DROP != 0)
+    run_lock_delay(mut game)
+}
+
+pub fn Game.toggle_pause(mut game: Game) {
+    game.phase = match game.phase {
+        .Playing => .Paused
+        .Paused => .Playing
+        .Over => .Over
+    }
+}
+
+pub fn Game.forget_events(mut game: Game) { game.event_count = 0 }
