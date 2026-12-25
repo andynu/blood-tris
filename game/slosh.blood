@@ -8,8 +8,9 @@ namespace bloodtris
 
 pub const POOL_CAPACITY: u64 = 2
 pub const WAVE_COLUMNS: u64 = 48
-/// Separate bodies of liquid that can be drawn at once: two clears of two runs each.
-pub const LIQUID_CAPACITY: u64 = 4
+/// Separate bodies of liquid that can be drawn at once. A clear has at most two runs
+/// of rows, and the gaps left by an older one can split the newer into three.
+pub const LIQUID_CAPACITY: u64 = 5
 
 const POOL_FULL_UNTIL_MS: f32 = 50.0
 const POOL_EMPTY_MS: f32 = 470.0

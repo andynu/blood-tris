@@ -7,9 +7,9 @@ const wholeNumber = new Intl.NumberFormat("en-US")
 const UNEASY_HEIGHT = 9
 const DIRE_HEIGHT = VISIBLE_ROWS - 3
 
-function findElement(id: string): HTMLElement {
-  const element = document.getElementById(id)
-  if (!element) throw Error(`index.html has no #${id}`)
+function findElement(name: string): HTMLElement {
+  const element = document.getElementById(name)
+  if (!element) throw Error(`index.html has no #${name}`)
   return element
 }
 

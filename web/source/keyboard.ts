@@ -1,15 +1,17 @@
 // Turns key presses into the button masks the rules expect.
 import { type Button, BUTTONS } from "./engine.ts"
 
+// Letters are matched by what they type, because the page names them. The other
+// keys are matched by where they are.
 const BUTTON_FOR_KEY: Record<string, Button> = {
   ArrowLeft: "left",
   ArrowRight: "right",
   ArrowDown: "softDrop",
   Space: "hardDrop",
   ArrowUp: "rotateClockwise",
-  KeyX: "rotateClockwise",
-  KeyZ: "rotateCounterclockwise",
-  KeyC: "hold",
+  x: "rotateClockwise",
+  z: "rotateCounterclockwise",
+  c: "hold",
   ShiftLeft: "hold",
   ShiftRight: "hold",
 }
@@ -18,29 +20,42 @@ export type Command = "start" | "pause" | "restart" | "mute"
 const COMMAND_FOR_KEY: Record<string, Command> = {
   Enter: "start",
   Escape: "pause",
-  KeyP: "pause",
-  KeyR: "restart",
-  KeyM: "mute",
+  p: "pause",
+  r: "restart",
+  m: "mute",
+}
+
+/** The letter a key types, or its position if it types something else. */
+function nameKey(event: KeyboardEvent): string {
+  if (/^[a-z]$/i.test(event.key)) return event.key.toLowerCase()
+  // Keyboards for other alphabets have no "p" to type, so use the key in its place.
+  const position = /^Key([A-Z])$/.exec(event.code)
+  if (position && !/^[\x00-\x7f]$/.test(event.key)) return position[1].toLowerCase()
+  return event.code
 }
 
 export type Keyboard = ReturnType<typeof listenToKeyboard>
 
 export function listenToKeyboard(onCommand: (command: Command) => void) {
-  const heldKeys = new Set<string>()
+  /** Buttons being held, by the position of the key holding each. */
+  const heldKeys = new Map<string, Button>()
   let pressedButtons = 0
 
   addEventListener("keydown", event => {
+    // While Command is down, macOS never says that other keys were let go.
+    if (event.metaKey) heldKeys.clear()
     if (event.metaKey || event.ctrlKey || event.altKey) return
     // A focused control, such as the sound button, keeps Enter and Space for itself.
     if (event.target instanceof HTMLButtonElement && (event.code === "Enter" || event.code === "Space")) return
-    const button = BUTTON_FOR_KEY[event.code]
-    const command = COMMAND_FOR_KEY[event.code]
+    const name = nameKey(event)
+    const button = BUTTON_FOR_KEY[name]
+    const command = COMMAND_FOR_KEY[name]
     if (!button && !command) return
     event.preventDefault()
     if (event.repeat) return
     if (command) onCommand(command)
     if (button) {
-      heldKeys.add(event.code)
+      heldKeys.set(event.code, button)
       pressedButtons |= BUTTONS[button]
     }
   })
@@ -49,7 +64,7 @@ export function listenToKeyboard(onCommand: (command: Command) => void) {
   return {
     heldButtons(): number {
       let mask = 0
-      for (const key of heldKeys) mask |= BUTTONS[BUTTON_FOR_KEY[key]]
+      for (const button of heldKeys.values()) mask |= BUTTONS[button]
       return mask
     },
     /** Buttons that went down since the last call, even if they are up again. */

@@ -12,8 +12,8 @@ fn blank_scene() -> Scene {
         ring_centre: [origin; 3], ring_radius: [0.0; 3], ring_brightness: [0.0; 3],
         streak_column: [0.0; 4], streak_top: [0.0; 4], streak_bottom: [0.0; 4], streak_brightness: 0.0,
         ghost_visible: 0.0, ghost_cells: [origin; 4], preview_kinds: [0.0; 5],
-        preview_cells: [origin; 20], strip_count: 0.0, strip_edges: [0.0; 33], liquid_top: [0.0; 4],
-        liquid_bottom: [0.0; 4], liquid_level: [0.0; 4], liquid_pool: [0.0; 4], pool_surface: [0.0; 96],
+        preview_cells: [origin; 20], strip_count: 0.0, strip_edges: [0.0; 33], liquid_top: [0.0; 5],
+        liquid_bottom: [0.0; 5], liquid_level: [0.0; 5], liquid_pool: [0.0; 5], pool_surface: [0.0; 96],
         star_centre: origin, star_brightness: 0.0, flood_level: 0.0,
     }
 }

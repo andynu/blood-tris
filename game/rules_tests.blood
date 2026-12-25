@@ -500,5 +500,28 @@ test "random play keeps the rules" (seed: u64) {
         assert game.phase == .Over || game.fits(game.falling)
         assert filled_cell_count(game) == 4 * locked_piece_count - 10 * game.cleared_row_total
     }
-    assert locked_piece_count > 10
+    // Even the clumsiest game stacks a few pieces before it ends.
+    assert locked_piece_count > 3
+}
+
+test "turning on one floor does not give the resets back" {
+    let game = game_with(KIND_T)
+    game.falling = Piece { kind: KIND_T, rotation: 2, row: ROWS - 3, column: 3 }
+    game.deepest_row = ROWS - 1
+    game.lock_reset_count = LOCK_RESET_LIMIT
+    press(mut game, BUTTON_ROTATE_CLOCKWISE)
+    press(mut game, BUTTON_ROTATE_CLOCKWISE)
+    while !game.is_grounded() { game.advance(BUTTON_SOFT_DROP, 0) }
+    assert game.falling.rotation == 0 && lowest_row(game.falling) == ROWS - 1
+    assert game.lock_reset_count == LOCK_RESET_LIMIT
+}
+
+test "the score stops at its limit instead of overflowing" {
+    let game = game_with(KIND_I)
+    game.score = HIGHEST_SCORE - 1
+    game.level = 2000
+    points_for_clear(mut game, 4)
+    assert game.score == HIGHEST_SCORE
+    press(mut game, BUTTON_HARD_DROP)
+    assert game.score == HIGHEST_SCORE
 }

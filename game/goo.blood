@@ -184,6 +184,21 @@ pub fn Goo.new(game: Game, calm: bool) -> Goo {
     }
 }
 
+/// Turn calm on or off. Turning it on ends every effect at once and leaves only
+/// what is true of the board: how wet it is, and whether it has flooded.
+pub fn Goo.set_calm(mut goo: Goo, game: Game, calm: bool) {
+    if !calm || goo.calm {
+        goo.calm = calm
+        return
+    }
+    let still = Goo.new(game, true)
+    still.clear_style = goo.clear_style
+    still.age_ms = goo.age_ms
+    still.wetness = goo.wetness
+    still.flood_ms = goo.flood_ms
+    goo = still
+}
+
 // ---- reacting to the game ----
 
 fn knock(mut goo: Goo) {

@@ -7,7 +7,7 @@
   "scripts": {
     "build": "node tools/build.ts",
     "serve": "node tools/serve.ts",
-    "check": "deno check web/source tools && cd game && blood check && blood lint",
-    "test": "cd game && blood test"
+    "check": "deno check web/source tools && cd game && PATH=\"$HOME/.blood/bin:$PATH\" && blood check && blood lint",
+    "test": "cd game && PATH=\"$HOME/.blood/bin:$PATH\" blood test"
   }
 }

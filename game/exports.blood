@@ -53,7 +53,10 @@ pub fn set_clear_style(mut world: [World], style: u32) {
 
 /// Turn wobbles, splashes and flashes off or on.
 @export("bloodtris_set_calm")
-pub fn set_calm(mut world: [World], calm: bool) { world[0].goo.calm = calm }
+pub fn set_calm(mut world: [World], calm: bool) {
+    world[0].goo.set_calm(world[0].game, calm)
+    if calm { world[0].spray.clear() }
+}
 
 /// Run whole steps. Presses count on the first step only.
 @export("bloodtris_advance")

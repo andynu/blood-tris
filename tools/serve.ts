@@ -16,8 +16,21 @@ const contentTypes: Record<string, string> = {
   ".txt": "text/plain; charset=utf-8",
 }
 
+/** The path a request asks for, or undefined if its address makes no sense. */
+function readPath(address: string): string | undefined {
+  try {
+    return decodeURIComponent(new URL(address, "http://localhost").pathname)
+  } catch {
+    return undefined
+  }
+}
+
 createServer((request, response) => {
-  const path = decodeURIComponent(new URL(request.url ?? "/", "http://localhost").pathname)
+  const path = readPath(request.url ?? "/")
+  if (path === undefined || path.includes("\0")) {
+    response.writeHead(400).end("bad address")
+    return
+  }
   const file = normalize(join(root, path === "/" ? "index.html" : path))
   if (!file.startsWith(root + sep) || !existsSync(file) || !statSync(file).isFile()) {
     response.writeHead(404).end("not found")

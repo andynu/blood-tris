@@ -24,6 +24,7 @@ pub const LOCK_DELAY_MS: u32 = 500
 pub const LOCK_RESET_LIMIT: u32 = 15
 pub const SOFT_DROP_SPEEDUP: u32 = 20
 pub const ROWS_PER_LEVEL: u32 = 10
+pub const HIGHEST_SCORE: u32 = 999999999
 
 /// A board cell holds `EMPTY` or the kind of the piece that filled it.
 pub const EMPTY: u8 = 0
@@ -166,6 +167,12 @@ pub fn piece_cells(piece: Piece) -> [Cell; 4] {
     cells
 }
 
+pub fn lowest_row(piece: Piece) -> i32 {
+    let lowest: i32 = 0
+    for cell in piece_cells(piece) { lowest = std.num.max(lowest, cell.row) }
+    lowest
+}
+
 /// Places to try, in order, when turning. Positive rows are lower on the board.
 /// These are the Super Rotation System tables.
 pub fn wall_kicks(kind: u8, from_rotation: i32, direction: i32) -> [Cell; 5] {
@@ -284,7 +291,7 @@ fn spawn(mut game: Game, kind: u8) {
     game.fall_progress = 0
     game.lock_elapsed_ms = 0
     game.lock_reset_count = 0
-    game.deepest_row = SPAWN_ROW
+    game.deepest_row = lowest_row(game.falling)
     if !game.fits(game.falling) {
         end_game(mut game)
         return
@@ -314,6 +321,16 @@ fn delay_lock(mut game: Game) {
     }
 }
 
+/// Reaching a new depth gives the lock delay and its resets back. Depth is that of
+/// the lowest cell: turning on one floor moves the turning box, but not the depth.
+fn note_depth(mut game: Game) {
+    let depth = lowest_row(game.falling)
+    if depth <= game.deepest_row { return }
+    game.deepest_row = depth
+    game.lock_elapsed_ms = 0
+    game.lock_reset_count = 0
+}
+
 fn shift(mut game: Game, direction: i32) {
     let moved = Piece { column: game.falling.column + direction, ..game.falling }
     if !game.fits(moved) { return }
@@ -330,6 +347,7 @@ fn rotate(mut game: Game, direction: i32) {
         if game.fits(kicked) {
             game.falling = kicked
             delay_lock(mut game)
+            note_depth(mut game)
             emit(mut game, .Rotated { direction })
             return
         }
@@ -339,11 +357,7 @@ fn rotate(mut game: Game, direction: i32) {
 fn fall_one_row(mut game: Game) -> bool {
     if game.is_grounded() { return false }
     game.falling.row += 1
-    if game.falling.row > game.deepest_row {
-        game.deepest_row = game.falling.row
-        game.lock_elapsed_ms = 0
-        game.lock_reset_count = 0
-    }
+    note_depth(mut game)
     if game.is_grounded() { emit(mut game, .Landed { piece: game.falling }) }
     true
 }
@@ -361,7 +375,7 @@ fn drop_to_floor(mut game: Game) {
     let landing = game.landing_piece()
     let distance = landing.row - game.falling.row
     game.falling = landing
-    game.score += 2 * distance.to_u32()
+    add_points(mut game, 2 * distance.to_u32())
     emit(mut game, .HardDropped { piece: landing, distance })
     lock_falling_piece(mut game)
 }
@@ -421,7 +435,7 @@ fn apply_gravity(mut game: Game, soft_dropping: bool) {
             return
         }
         if soft_dropping {
-            game.score += 1
+            add_points(mut game, 1)
             emit(mut game, .SoftDropped)
         }
     }
@@ -495,6 +509,11 @@ pub fn count_rows(row_mask: u32) -> u32 {
     row_count
 }
 
+/// The score stops at its limit, because overflowing would end the program.
+fn add_points(mut game: Game, points: u32) {
+    game.score = std.num.min(game.score + std.num.min(points, HIGHEST_SCORE), HIGHEST_SCORE)
+}
+
 fn award_clear(mut game: Game, row_mask: u32) {
     let row_count = count_rows(row_mask)
     let is_four = row_count == 4
@@ -508,7 +527,7 @@ fn award_clear(mut game: Game, row_mask: u32) {
     if back_to_back { base_points = base_points * 3 / 2 }
     game.combo += 1
     let points = (base_points + 50 * (game.combo - 1)) * game.level
-    game.score += points
+    add_points(mut game, points)
     game.four_row_streak = is_four
     game.cleared_row_total += row_count
     emit(mut game, .Cleared { row_mask, row_count, points, combo: game.combo, back_to_back })

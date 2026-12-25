@@ -26,7 +26,7 @@ export const STRIP_LOOKUP_LENGTH = 384
 export const PREVIEW_COUNT = 5
 export const MERGE_CAPACITY = 2
 export const RING_CAPACITY = 3
-export const LIQUID_CAPACITY = 4
+export const LIQUID_CAPACITY = 5
 export const POOL_CAPACITY = 2
 export const WAVE_COLUMNS = 48
 

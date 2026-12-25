@@ -57,10 +57,10 @@ pub struct Scene {
     /// Top edge of each strip, then the bottom edge of the last one.
     pub strip_edges: [f32; 33],
     /// Bodies of liquid: the space each lies in, how full it is, and whose surface it has.
-    pub liquid_top: [f32; 4],
-    pub liquid_bottom: [f32; 4],
-    pub liquid_level: [f32; 4],
-    pub liquid_pool: [f32; 4],
+    pub liquid_top: [f32; 5],
+    pub liquid_bottom: [f32; 5],
+    pub liquid_level: [f32; 5],
+    pub liquid_pool: [f32; 5],
     pub pool_surface: [f32; 96],
     /// The white starburst of a four-row clear.
     pub star_centre: Point,
@@ -133,12 +133,6 @@ fn draw_falling_piece(game: Game, goo: Goo, mut scene: Scene) {
     scene.falling_stretch = goo.stretch.position
     scene.falling_twist = goo.twist.position
     scene.falling_jiggle = goo.jiggle
-}
-
-fn lowest_row(piece: Piece) -> i32 {
-    let lowest: i32 = 0
-    for cell in piece_cells(piece) { lowest = std.num.max(lowest, cell.row) }
-    lowest
 }
 
 fn draw_impacts(goo: Goo, mut scene: Scene) {
@@ -239,7 +233,7 @@ fn fill_strip_lookup(strip_edges: [f32; 33], strip_count: u64, mut strip_lookup:
 
 /// Neighboring strips of the same pool are one body of liquid.
 fn draw_liquid(slosh: Slosh, mut scene: Scene) {
-    scene.liquid_level = [0.0; 4]
+    scene.liquid_level = [0.0; 5]
     let liquid: u64 = 0
     let strip: u64 = 0
     while strip < slosh.strip_count && liquid < LIQUID_CAPACITY {

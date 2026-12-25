@@ -30,7 +30,7 @@ function runGame(engine: Engine, stage: HTMLElement, canvas: HTMLCanvasElement) 
   const sound = createSound()
   const panels = createPanels({ onSoundButton: toggleMuted })
   const stamps = createStamps(document.getElementById("stamps")!)
-  const printer = createPrinter(canvas)
+  let printer = createPrinter(canvas)
   const keyboard = listenToKeyboard(obey)
   const settings = { clearStyle: chosenClearStyle() }
 
@@ -138,6 +138,15 @@ function runGame(engine: Engine, stage: HTMLElement, canvas: HTMLCanvasElement) 
   restart()
   panels.showMuted(sound.isMuted())
   reducedMotion.addEventListener("change", () => engine.setCalm(reducedMotion.matches))
+  // The browser can take the graphics context away. Allowing it back needs preventDefault.
+  canvas.addEventListener("webglcontextlost", event => {
+    event.preventDefault()
+    pauseWhenAway()
+  })
+  canvas.addEventListener("webglcontextrestored", () => {
+    printer = createPrinter(canvas)
+    resize()
+  })
   addEventListener("resize", resize)
   addEventListener("blur", pauseWhenAway)
   document.addEventListener("visibilitychange", () => {

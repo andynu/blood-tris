@@ -31,7 +31,7 @@ export const TEXT_AREAS = [
 export const DOT_PITCH = 1.5
 /** A cell must span a whole number of staggered row pairs, so the dots line up with every cell. */
 const CELL_SIZE_STEP = DOT_PITCH * 2
-const SMALLEST_CELL = 18
+const SMALLEST_CELL = 9
 const LARGEST_CELL = 48
 
 export function fitCellSize(windowWidth: number, windowHeight: number): number {

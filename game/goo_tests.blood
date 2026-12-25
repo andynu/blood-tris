@@ -208,6 +208,22 @@ test "calm goo never moves anything" {
     }
 }
 
+test "turning calm on stops effects already running" {
+    let game = game_with(KIND_I)
+    let goo = Goo.new(game, false)
+    goo.clear_style = .AlwaysSlosh
+    advance_both(mut game, mut goo, 0, BUTTON_HARD_DROP)
+    advance_both(mut game, mut goo, 0, BUTTON_ROTATE_CLOCKWISE)
+    goo.slosh.begin(BOTTOM_ROW, 5.0)
+    assert !is_at_rest(goo) && active_merge_count(goo) == 1
+    goo.set_calm(game, true)
+    assert is_at_rest(goo) && active_merge_count(goo) == 0
+    assert goo.slosh.strip_count == ROWS.to_u64()
+    for ring in goo.rings { assert !ring.active }
+    assert goo.clear_style == .AlwaysSlosh
+    assert goo.wetness[cell_index(ROWS - 1, 4)] > 0.9
+}
+
 test "a paused game freezes the goo mid-wobble" {
     let game = game_with(KIND_T)
     let goo = Goo.new(game, false)

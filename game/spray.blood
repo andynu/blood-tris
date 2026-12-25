@@ -14,7 +14,8 @@ const STAGE_ROWS: f32 = 23.0
 const BOARD_LEFT: f32 = 8.0
 const BOARD_TOP: f32 = 2.0
 
-pub const DROPLET_CAPACITY: u64 = 960
+/// Room for two four-row bursts at once.
+pub const DROPLET_CAPACITY: u64 = 1920
 const DROPLETS_PER_CELL: u64 = 24
 const DROPLET_COLUMNS_PER_CELL: u64 = 6
 
@@ -77,11 +78,11 @@ pub struct Droplet {
 pub struct Spray {
     pub droplet_count: u64,
     pub steps_since_update: u32,
-    pub droplets: [Droplet; 960],
+    pub droplets: [Droplet; 1920],
 }
 
 pub fn Spray.new() -> Spray {
-    Spray { droplet_count: 0, steps_since_update: 0, droplets: [Droplet.default(); 960] }
+    Spray { droplet_count: 0, steps_since_update: 0, droplets: [Droplet.default(); 1920] }
 }
 
 pub fn Spray.clear(mut spray: Spray) {
@@ -96,16 +97,27 @@ fn scatter(droplet: u64, purpose: u64) -> f32 {
     (std.rand.splitmix_word(purpose, droplet) % 2001).to_f32() / 1000.0 - 1.0
 }
 
+/// Let go of the droplets at the front, which are mostly the oldest, if a new
+/// burst would not fit. A clear is at most four rows, so there is always room then.
+fn make_room(mut spray: Spray, wanted: u64) {
+    let total = spray.droplet_count + wanted
+    if total <= DROPLET_CAPACITY { return }
+    let excess = std.num.min(total - DROPLET_CAPACITY, spray.droplet_count)
+    let kept = spray.droplet_count - excess
+    for i in 0..kept { spray.droplets[i] = spray.droplets[i + excess] }
+    spray.droplet_count = kept
+}
+
 /// Replace the cells of the cleared rows with droplets, thrown outward from
 /// `centre`, which is on the visible board.
 pub fn Spray.burst(mut spray: Spray, row_mask: u32, centre: Point) {
+    make_room(mut spray, count_rows(row_mask).to_u64() * COLUMNS.to_u64() * DROPLETS_PER_CELL)
     let centre_x = (centre.x + BOARD_LEFT) * UNITS_PER_CELL
     let centre_y = (centre.y + BOARD_TOP) * UNITS_PER_CELL
     for row in 0..ROWS {
         if row_mask & row_bit(row) == 0 { continue }
         for column in 0..COLUMNS {
             for i in 0..DROPLETS_PER_CELL {
-                if spray.droplet_count >= DROPLET_CAPACITY { return }
                 let number = spray.droplet_count
                 let across = ((i % DROPLET_COLUMNS_PER_CELL).to_f32() + 0.5) / DROPLET_COLUMNS_PER_CELL.to_f32()
                 let down = ((i / DROPLET_COLUMNS_PER_CELL).to_f32() + 0.5) * DROPLET_COLUMNS_PER_CELL.to_f32()

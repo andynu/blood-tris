@@ -7,38 +7,38 @@ import { COVER_VERTEX_SHADER, INK_FRAGMENT_SHADER, PRINT_FRAGMENT_SHADER } from 
 
 const LARGEST_PIXEL_RATIO = 3
 
-function compileProgram(gl: WebGL2RenderingContext, fragmentSource: string): WebGLProgram {
-  const program = gl.createProgram()
+function compileProgram(graphics:WebGL2RenderingContext, fragmentSource: string): WebGLProgram {
+  const program = graphics.createProgram()
   const sources: [number, string][] = [
-    [gl.VERTEX_SHADER, COVER_VERTEX_SHADER],
-    [gl.FRAGMENT_SHADER, fragmentSource],
+    [graphics.VERTEX_SHADER, COVER_VERTEX_SHADER],
+    [graphics.FRAGMENT_SHADER, fragmentSource],
   ]
   for (const [type, source] of sources) {
-    const shader = gl.createShader(type)
+    const shader = graphics.createShader(type)
     if (!shader) throw Error("could not create a shader")
-    gl.shaderSource(shader, source)
-    gl.compileShader(shader)
-    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS) && !gl.isContextLost()) {
-      throw Error(gl.getShaderInfoLog(shader) ?? "a shader did not compile")
+    graphics.shaderSource(shader, source)
+    graphics.compileShader(shader)
+    if (!graphics.getShaderParameter(shader, graphics.COMPILE_STATUS) && !graphics.isContextLost()) {
+      throw Error(graphics.getShaderInfoLog(shader) ?? "a shader did not compile")
     }
-    gl.attachShader(program, shader)
-    gl.deleteShader(shader)
+    graphics.attachShader(program, shader)
+    graphics.deleteShader(shader)
   }
-  gl.linkProgram(program)
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS) && !gl.isContextLost()) {
-    throw Error(gl.getProgramInfoLog(program) ?? "the shaders did not link")
+  graphics.linkProgram(program)
+  if (!graphics.getProgramParameter(program, graphics.LINK_STATUS) && !graphics.isContextLost()) {
+    throw Error(graphics.getProgramInfoLog(program) ?? "the shaders did not link")
   }
   return program
 }
 
 /** A texture read one exact texel at a time. */
-function createTexture(gl: WebGL2RenderingContext): WebGLTexture {
-  const texture = gl.createTexture()
-  gl.bindTexture(gl.TEXTURE_2D, texture)
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+function createTexture(graphics:WebGL2RenderingContext): WebGLTexture {
+  const texture = graphics.createTexture()
+  graphics.bindTexture(graphics.TEXTURE_2D, texture)
+  graphics.texParameteri(graphics.TEXTURE_2D, graphics.TEXTURE_MIN_FILTER, graphics.NEAREST)
+  graphics.texParameteri(graphics.TEXTURE_2D, graphics.TEXTURE_MAG_FILTER, graphics.NEAREST)
+  graphics.texParameteri(graphics.TEXTURE_2D, graphics.TEXTURE_WRAP_S, graphics.CLAMP_TO_EDGE)
+  graphics.texParameteri(graphics.TEXTURE_2D, graphics.TEXTURE_WRAP_T, graphics.CLAMP_TO_EDGE)
   return texture
 }
 
@@ -46,46 +46,47 @@ const TEXTURE_UNITS = { stack: 0, stripLookup: 1, ink: 2, spray: 3 }
 
 export type Printer = ReturnType<typeof createPrinter>
 
+/** If the browser takes the graphics context away and gives it back, call this again. */
 export function createPrinter(canvas: HTMLCanvasElement) {
   const context = canvas.getContext("webgl2", { antialias: false, depth: false, stencil: false })
   if (!context) throw Error("this game needs WebGL2.")
-  const gl = context
+  const graphics = context
 
-  const inkProgram = compileProgram(gl, INK_FRAGMENT_SHADER)
-  const printProgram = compileProgram(gl, PRINT_FRAGMENT_SHADER)
-  const inkUniform = (name: string) => gl.getUniformLocation(inkProgram, name)
-  const printUniform = (name: string) => gl.getUniformLocation(printProgram, name)
+  const inkProgram = compileProgram(graphics,INK_FRAGMENT_SHADER)
+  const printProgram = compileProgram(graphics,PRINT_FRAGMENT_SHADER)
+  const inkUniform = (name: string) => graphics.getUniformLocation(inkProgram, name)
+  const printUniform = (name: string) => graphics.getUniformLocation(printProgram, name)
   const sceneUniforms = SCENE_FIELDS.map(field => ({ ...field, location: inkUniform(field.name) }))
   const previewStrength = inkUniform("preview_strength")
   const hasSpray = inkUniform("has_spray")
 
-  const stackTexture = createTexture(gl)
-  gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8UI, COLUMNS, STRIP_CAPACITY)
-  const stripLookupTexture = createTexture(gl)
-  gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R8UI, STRIP_LOOKUP_LENGTH, 1)
+  const stackTexture = createTexture(graphics)
+  graphics.texStorage2D(graphics.TEXTURE_2D, 1, graphics.RGBA8UI, COLUMNS, STRIP_CAPACITY)
+  const stripLookupTexture = createTexture(graphics)
+  graphics.texStorage2D(graphics.TEXTURE_2D, 1, graphics.R8UI, STRIP_LOOKUP_LENGTH, 1)
   // Half floats can be blended between texels everywhere; full floats cannot.
-  const sprayTexture = createTexture(gl)
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
-  gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R16F, MASS_COLUMNS, MASS_ROWS)
-  const inkTexture = createTexture(gl)
-  const inkFramebuffer = gl.createFramebuffer()
-  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
+  const sprayTexture = createTexture(graphics)
+  graphics.texParameteri(graphics.TEXTURE_2D, graphics.TEXTURE_MIN_FILTER, graphics.LINEAR)
+  graphics.texParameteri(graphics.TEXTURE_2D, graphics.TEXTURE_MAG_FILTER, graphics.LINEAR)
+  graphics.texStorage2D(graphics.TEXTURE_2D, 1, graphics.R16F, MASS_COLUMNS, MASS_ROWS)
+  const inkTexture = createTexture(graphics)
+  const inkFramebuffer = graphics.createFramebuffer()
+  graphics.pixelStorei(graphics.UNPACK_ALIGNMENT, 1)
 
-  gl.useProgram(inkProgram)
-  gl.uniform1i(inkUniform("stack_texture"), TEXTURE_UNITS.stack)
-  gl.uniform1i(inkUniform("strip_lookup"), TEXTURE_UNITS.stripLookup)
-  gl.uniform1i(inkUniform("spray_texture"), TEXTURE_UNITS.spray)
-  gl.uniform2fv(inkUniform("preview_centres"), PREVIEW_CENTRES.flat())
-  gl.useProgram(printProgram)
-  gl.uniform1i(printUniform("ink_texture"), TEXTURE_UNITS.ink)
+  graphics.useProgram(inkProgram)
+  graphics.uniform1i(inkUniform("stack_texture"), TEXTURE_UNITS.stack)
+  graphics.uniform1i(inkUniform("strip_lookup"), TEXTURE_UNITS.stripLookup)
+  graphics.uniform1i(inkUniform("spray_texture"), TEXTURE_UNITS.spray)
+  graphics.uniform2fv(inkUniform("preview_centres"), PREVIEW_CENTRES.flat())
+  graphics.useProgram(printProgram)
+  graphics.uniform1i(printUniform("ink_texture"), TEXTURE_UNITS.ink)
 
   let dotColumns = 0
   let dotRows = 0
 
   function bindTexture(unit: number, texture: WebGLTexture) {
-    gl.activeTexture(gl.TEXTURE0 + unit)
-    gl.bindTexture(gl.TEXTURE_2D, texture)
+    graphics.activeTexture(graphics.TEXTURE0 + unit)
+    graphics.bindTexture(graphics.TEXTURE_2D, texture)
   }
 
   return {
@@ -97,57 +98,52 @@ export function createPrinter(canvas: HTMLCanvasElement) {
       dotRows = Math.round(STAGE_ROWS * cellSize / DOT_PITCH)
 
       bindTexture(TEXTURE_UNITS.ink, inkTexture)
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, dotColumns, dotRows, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
-      gl.bindFramebuffer(gl.FRAMEBUFFER, inkFramebuffer)
-      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, inkTexture, 0)
+      graphics.texImage2D(graphics.TEXTURE_2D, 0, graphics.RGBA8, dotColumns, dotRows, 0, graphics.RGBA, graphics.UNSIGNED_BYTE, null)
+      graphics.bindFramebuffer(graphics.FRAMEBUFFER, inkFramebuffer)
+      graphics.framebufferTexture2D(graphics.FRAMEBUFFER, graphics.COLOR_ATTACHMENT0, graphics.TEXTURE_2D, inkTexture, 0)
 
-      gl.useProgram(inkProgram)
-      gl.uniform1f(inkUniform("dots_per_cell"), cellSize / DOT_PITCH)
-      gl.useProgram(printProgram)
-      gl.uniform2f(printUniform("canvas_size"), canvas.width, canvas.height)
-      gl.uniform1f(printUniform("dot_pitch"), DOT_PITCH * pixelRatio)
+      graphics.useProgram(inkProgram)
+      graphics.uniform1f(inkUniform("dots_per_cell"), cellSize / DOT_PITCH)
+      graphics.useProgram(printProgram)
+      graphics.uniform2f(printUniform("canvas_size"), canvas.width, canvas.height)
+      graphics.uniform1f(printUniform("dot_pitch"), DOT_PITCH * pixelRatio)
     },
 
     print(picture: Picture, previewStrengths: number[]) {
-      if (gl.isContextLost()) return
+      if (graphics.isContextLost()) return
       bindTexture(TEXTURE_UNITS.stack, stackTexture)
-      gl.texSubImage2D(
-        gl.TEXTURE_2D, 0, 0, 0, COLUMNS, STRIP_CAPACITY, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE, picture.stackTexels,
+      graphics.texSubImage2D(
+        graphics.TEXTURE_2D, 0, 0, 0, COLUMNS, STRIP_CAPACITY, graphics.RGBA_INTEGER, graphics.UNSIGNED_BYTE, picture.stackTexels,
       )
       bindTexture(TEXTURE_UNITS.stripLookup, stripLookupTexture)
-      gl.texSubImage2D(
-        gl.TEXTURE_2D, 0, 0, 0, STRIP_LOOKUP_LENGTH, 1, gl.RED_INTEGER, gl.UNSIGNED_BYTE, picture.stripLookup,
+      graphics.texSubImage2D(
+        graphics.TEXTURE_2D, 0, 0, 0, STRIP_LOOKUP_LENGTH, 1, graphics.RED_INTEGER, graphics.UNSIGNED_BYTE, picture.stripLookup,
       )
       bindTexture(TEXTURE_UNITS.spray, sprayTexture)
       if (picture.dropletCount > 0) {
-        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, MASS_COLUMNS, MASS_ROWS, gl.RED, gl.FLOAT, picture.sprayMass)
+        graphics.texSubImage2D(graphics.TEXTURE_2D, 0, 0, 0, MASS_COLUMNS, MASS_ROWS, graphics.RED, graphics.FLOAT, picture.sprayMass)
       }
 
-      gl.useProgram(inkProgram)
-      gl.uniform1i(hasSpray, Number(picture.dropletCount > 0))
-      gl.uniform1fv(previewStrength, previewStrengths)
+      graphics.useProgram(inkProgram)
+      graphics.uniform1i(hasSpray, Number(picture.dropletCount > 0))
+      graphics.uniform1fv(previewStrength, previewStrengths)
       let offset = 0
       for (const { type, count, location } of sceneUniforms) {
         const length = type === "point" ? count * 2 : count
         const values = picture.numbers.subarray(offset, offset + length)
-        if (type === "point") gl.uniform2fv(location, values)
-        else gl.uniform1fv(location, values)
+        if (type === "point") graphics.uniform2fv(location, values)
+        else graphics.uniform1fv(location, values)
         offset += length
       }
-      gl.bindFramebuffer(gl.FRAMEBUFFER, inkFramebuffer)
-      gl.viewport(0, 0, dotColumns, dotRows)
-      gl.drawArrays(gl.TRIANGLES, 0, 3)
+      graphics.bindFramebuffer(graphics.FRAMEBUFFER, inkFramebuffer)
+      graphics.viewport(0, 0, dotColumns, dotRows)
+      graphics.drawArrays(graphics.TRIANGLES, 0, 3)
 
-      gl.useProgram(printProgram)
+      graphics.useProgram(printProgram)
       bindTexture(TEXTURE_UNITS.ink, inkTexture)
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null)
-      gl.viewport(0, 0, canvas.width, canvas.height)
-      gl.drawArrays(gl.TRIANGLES, 0, 3)
-    },
-
-    /** Waits for the graphics card, to time a whole frame. For debugging only. */
-    finish() {
-      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4))
+      graphics.bindFramebuffer(graphics.FRAMEBUFFER, null)
+      graphics.viewport(0, 0, canvas.width, canvas.height)
+      graphics.drawArrays(graphics.TRIANGLES, 0, 3)
     },
   }
 }

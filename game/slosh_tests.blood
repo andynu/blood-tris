@@ -176,6 +176,18 @@ test "rows apart are drawn as two bodies of liquid, rows together as one" {
     assert scene.liquid_top[0] == 18.0 && scene.liquid_bottom[0] == 20.0
 }
 
+test "a clear split by the gaps of another is drawn whole" {
+    let slosh = Slosh.new()
+    let scene = blank_scene()
+    // Second and fourth rows from the floor, then the three left between and around them.
+    slosh.begin((BOTTOM_ROW >> 1) | (BOTTOM_ROW >> 3), 9.0)
+    slosh.begin(BOTTOM_ROW | (BOTTOM_ROW >> 1) | (BOTTOM_ROW >> 2), 0.0)
+    scene.strip_edges = slosh.strip_edges()
+    draw_liquid(slosh, mut scene)
+    for level in scene.liquid_level { assert level == 1.0 }
+    assert scene.liquid_bottom[4] == 20.0
+}
+
 test "the strip lookup agrees with the edges, even mid-drain" {
     let slosh = Slosh.new()
     slosh.begin(FOURTH_ROW_UP | BOTTOM_ROW, 5.0)

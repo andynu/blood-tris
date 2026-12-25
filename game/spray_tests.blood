@@ -23,11 +23,22 @@ test "four rows become droplets that start inside those rows" {
     }
 }
 
-test "a second burst before the first is gone does not overflow" {
+test "bursts in quick succession are all full ones" {
     let spray = fresh_burst()
-    wait_spray_ms(mut spray, 100)
-    spray.burst(FOUR_BOTTOM_ROWS, Point { x: 5.0, y: 19.0 })
-    assert spray.droplet_count <= DROPLET_CAPACITY
+    for _ in 0..3u32 {
+        wait_spray_ms(mut spray, 200)
+        let newest_before = spray.droplets[spray.droplet_count - 1]
+        spray.burst(FOUR_BOTTOM_ROWS, Point { x: 5.0, y: 19.0 })
+        assert spray.droplet_count <= DROPLET_CAPACITY
+        // The newest 960 are at the end, 240 to a row, all still where their cells were.
+        let first_new = spray.droplet_count - 960
+        // Room is made by dropping the oldest, so the newest from before is still here.
+        assert spray.droplets[first_new - 1].x == newest_before.x
+        for i in 0..960u64 {
+            let y = spray.droplets[first_new + i].y / UNITS_PER_CELL - BOARD_TOP
+            assert is_close(y, 16.5 + (i / 240).to_f32(), 0.6)
+        }
+    }
     wait_spray_ms(mut spray, 500)
 }
 

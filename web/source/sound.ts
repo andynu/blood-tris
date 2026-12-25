@@ -35,6 +35,17 @@ export function createSound() {
   let output: GainNode | undefined
   let noise: AudioBuffer | undefined
 
+  function openContext(): AudioContext {
+    const opened = new AudioContext({ latencyHint: "interactive" })
+    output = opened.createGain()
+    output.gain.value = muted ? 0 : MASTER_VOLUME
+    output.connect(opened.destination)
+    noise = opened.createBuffer(1, opened.sampleRate * NOISE_SECONDS, opened.sampleRate)
+    const samples = noise.getChannelData(0)
+    for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1
+    return opened
+  }
+
   function fadingGain(audio: AudioContext, startAt: number, seconds: number, volume: number): GainNode {
     const gain = audio.createGain()
     gain.gain.setValueAtTime(0, startAt)
@@ -137,16 +148,10 @@ export function createSound() {
     },
     /** Browsers allow sound only after a key press or click, so call this from one. */
     wake() {
-      if (!context) {
-        context = new AudioContext({ latencyHint: "interactive" })
-        output = context.createGain()
-        output.gain.value = muted ? 0 : MASTER_VOLUME
-        output.connect(context.destination)
-        noise = context.createBuffer(1, context.sampleRate * NOISE_SECONDS, context.sampleRate)
-        const samples = noise.getChannelData(0)
-        for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1
-      }
-      if (context.state === "suspended") void context.resume()
+      try {
+        context ??= openContext()
+        if (context.state === "suspended") context.resume().catch(() => {})
+      } catch { /* A browser without sound can still play the game. */ }
     },
     /** Plays one frame's events. Repeats of the same event in a frame sound once. */
     play(events: GameEvent[]) {
