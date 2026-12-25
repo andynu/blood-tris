@@ -10,6 +10,7 @@ import { createPrinter } from "./printer.ts"
 import { createScoreboard } from "./scoreboard.ts"
 import { createSound } from "./sound.ts"
 import { createStamps } from "./stamps.ts"
+import { createTouchControls } from "./touch.ts"
 
 /** After a stall, carry on from where the game was instead of racing to catch up. */
 const LONGEST_FRAME_MS = 100
@@ -38,6 +39,12 @@ function runGame(engine: Engine, stage: HTMLElement, canvas: HTMLCanvasElement) 
   const scoreboard = createScoreboard()
   let printer = createPrinter(canvas)
   const keyboard = listenToKeyboard(obey)
+  const touchControls = createTouchControls(keyboard, {
+    onTap: () => obey("start"),
+    onPause: () => obey("pause"),
+    onRestart: () => obey("restart"),
+    onChange: resize,
+  })
   const settings = { clearStyle: chosenClearStyle() }
 
   let waitingToStart = true
@@ -140,7 +147,7 @@ function runGame(engine: Engine, stage: HTMLElement, canvas: HTMLCanvasElement) 
   }
 
   function resize() {
-    const cellSize = fitCellSize(innerWidth, innerHeight)
+    const cellSize = fitCellSize(innerWidth, innerHeight, touchControls.isInUse())
     stage.style.setProperty("--cell", `${cellSize}px`)
     printer.resize(cellSize)
     draw()

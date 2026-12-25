@@ -37,6 +37,10 @@
 
     <ul class="panel" id="powers"></ul>
 
+    <div class="panel touch-commands">
+      <button id="pause-button" type="button">pause</button>
+      <button id="restart-button" type="button">restart</button>
+    </div>
     <dl class="panel controls">
       <dt>← →</dt><dd>move</dd>
       <dt>↑ x</dt><dd>turn</dd>
@@ -53,11 +57,11 @@
 
     <div class="message" id="ready-message" hidden>
       <p>fill a row to drain it.</p>
-      <p class="call">press enter to start.</p>
+      <p class="call"><span class="for-keys">press enter</span><span class="for-touch">tap</span> to start.</p>
     </div>
     <div class="message" id="paused-message" hidden>
       <p><strong class="stamp">paused</strong></p>
-      <p class="call">press p to go on.</p>
+      <p class="call"><span class="for-keys">press p</span><span class="for-touch">tap</span> to go on.</p>
     </div>
     <div class="message" id="over-message" hidden>
       <p><strong class="stamp large">game over</strong></p>
@@ -65,13 +69,28 @@
       <form id="name-form" hidden>
         <label for="name-field" class="call">your name:</label>
         <input id="name-field" type="text" autocomplete="off" spellcheck="false">
+        <button class="for-touch" type="submit">save</button>
       </form>
-      <p class="call again">press enter to play again.</p>
+      <p class="call again"><span class="for-keys">press enter</span><span class="for-touch">tap</span> to play again.</p>
     </div>
     <section id="scoreboard" aria-label="ten best scores"><ol id="scores"></ol></section>
     <p class="message" id="problem" role="alert" hidden></p>
     <p id="debug-notice" hidden></p>
   </main>
+
+  <div id="touch-controls" hidden>
+    <div class="thumb left-thumb">
+      <button type="button" data-button="left" aria-label="left">←</button>
+      <button type="button" data-button="right" aria-label="right">→</button>
+      <button type="button" data-button="softDrop" class="wide" aria-label="fall faster">↓</button>
+    </div>
+    <div class="thumb right-thumb">
+      <button type="button" data-button="rotateCounterclockwise">turn<br>back</button>
+      <button type="button" data-button="rotateClockwise">turn</button>
+      <button type="button" data-button="hold">hold</button>
+      <button type="button" data-button="hardDrop" class="main">drop</button>
+    </div>
+  </div>
 
   <!-- These roughen the red behind a stamp, never the letters. Each seed wears differently. -->
   <svg width="0" height="0" aria-hidden="true">

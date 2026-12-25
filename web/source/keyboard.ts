@@ -37,9 +37,14 @@ function nameKey(event: KeyboardEvent): string {
 export type Keyboard = ReturnType<typeof listenToKeyboard>
 
 export function listenToKeyboard(onCommand: (command: Command) => void) {
-  /** Buttons being held, by the position of the key holding each. */
+  /** Buttons being held, by the key or finger holding each. */
   const heldKeys = new Map<string, Button>()
   let pressedButtons = 0
+
+  function press(holder: string, button: Button) {
+    heldKeys.set(holder, button)
+    pressedButtons |= BUTTONS[button]
+  }
 
   addEventListener("keydown", event => {
     // Someone is typing a name.
@@ -56,14 +61,15 @@ export function listenToKeyboard(onCommand: (command: Command) => void) {
     event.preventDefault()
     if (event.repeat) return
     if (command) onCommand(command)
-    if (button) {
-      heldKeys.set(event.code, button)
-      pressedButtons |= BUTTONS[button]
-    }
+    if (button) press(event.code, button)
   })
   addEventListener("keyup", event => heldKeys.delete(event.code))
 
   return {
+    press,
+    release(holder: string) {
+      heldKeys.delete(holder)
+    },
     heldButtons(): number {
       let mask = 0
       for (const button of heldKeys.values()) mask |= BUTTONS[button]

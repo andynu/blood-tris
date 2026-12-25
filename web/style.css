@@ -265,6 +265,67 @@ body {
   transform-origin: left;
 }
 
+/* ---- touch: buttons beside the stage, or below it on a tall screen ---- */
+
+.for-touch, .touch-commands { display: none; }
+[data-touch] .for-keys, [data-touch] .controls { display: none; }
+[data-touch] .for-touch { display: inline; }
+[data-touch] body { position: fixed; inset: 0; min-height: 0; overflow: hidden; }
+[data-touch] body, #touch-controls { touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+
+[data-touch] .touch-commands {
+  display: grid;
+  gap: .8em;
+  left: calc(20 * var(--cell));
+  top: calc(14 * var(--cell));
+}
+.touch-commands button, #name-form button {
+  min-height: 44px;
+  padding: 0 1.2ch;
+  border: 1px solid var(--quiet-ink);
+  border-radius: 6px;
+  background: rgb(10 10 10 / .6);
+  color: var(--heading-ink);
+  font: inherit;
+}
+/* Only while paused, or a stray thumb would end the game. */
+#stage:not([data-message="paused"]) #restart-button { display: none; }
+#stage:not([data-message="none"]) #pause-button { display: none; }
+/* Safari zooms in on a field with smaller letters. */
+[data-touch] #name-field { font-size: max(16px, 1em); user-select: text; -webkit-user-select: text; }
+
+#touch-controls { --key: 64px; --key-gap: 8px; }
+.thumb {
+  position: fixed;
+  bottom: 9vh;
+  display: grid;
+  grid-template-columns: repeat(2, var(--key));
+  grid-auto-rows: var(--key);
+  gap: var(--key-gap);
+}
+.left-thumb { left: 8px; }
+.right-thumb { right: 8px; }
+.thumb button {
+  padding: 0;
+  border: 1px solid #5a2028;
+  border-radius: 12px;
+  background: rgb(38 8 14 / .75);
+  color: var(--heading-ink);
+  font: 700 15px/1.15 "OpenMono", var(--fallback-fonts);
+  touch-action: none;
+}
+.left-thumb button { font-size: 26px; }
+.thumb .wide { grid-column: span 2; }
+.thumb .main { border-color: var(--red); background: rgb(122 16 32 / .85); }
+.thumb .pressed { background: var(--red); border-color: var(--bright-red); color: #fff; }
+@media (orientation: portrait) {
+  [data-touch] body { place-items: start center; }
+  #touch-controls { --key: min(88px, 21vw); }
+  .thumb { bottom: 14px; }
+  .left-thumb { left: 14px; }
+  .right-thumb { right: 14px; }
+}
+
 #debug-notice {
   position: absolute;
   left: calc(1 * var(--cell));

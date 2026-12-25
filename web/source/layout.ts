@@ -34,8 +34,15 @@ const CELL_SIZE_STEP = DOT_PITCH * 2
 const SMALLEST_CELL = 9
 const LARGEST_CELL = 48
 
-export function fitCellSize(windowWidth: number, windowHeight: number): number {
-  const fitting = Math.min(windowWidth / STAGE_COLUMNS, windowHeight / STAGE_ROWS)
+/** Room kept for the touch buttons, in CSS pixels: beside the stage, or below it if the window is tall. */
+const TOUCH_ROOM_BESIDE = 260
+const TOUCH_ROOM_BELOW = 210
+
+export function fitCellSize(windowWidth: number, windowHeight: number, hasTouchButtons: boolean): number {
+  const isTall = windowHeight > windowWidth
+  const roomBeside = hasTouchButtons && !isTall ? TOUCH_ROOM_BESIDE : 0
+  const roomBelow = hasTouchButtons && isTall ? TOUCH_ROOM_BELOW : 0
+  const fitting = Math.min((windowWidth - roomBeside) / STAGE_COLUMNS, (windowHeight - roomBelow) / STAGE_ROWS)
   const aligned = Math.floor(fitting / CELL_SIZE_STEP) * CELL_SIZE_STEP
   return Math.max(SMALLEST_CELL, Math.min(LARGEST_CELL, aligned))
 }
