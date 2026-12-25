@@ -13,7 +13,7 @@ import {
   COLUMNS, HIDDEN_ROWS, LIQUID_CAPACITY, MERGE_CAPACITY, PREVIEW_COUNT, RING_CAPACITY, ROWS, SCENE_FIELDS,
   STRIP_LOOKUP_LENGTH, VISIBLE_ROWS, WAVE_COLUMNS,
 } from "./engine.ts"
-import { ANEMIA, LEECH, TUMOR } from "./powers.ts"
+import { ANEMIA, LEECH, MELT, TUMOR } from "./powers.ts"
 import { BOARD_LEFT, BOARD_TOP, STAGE_COLUMNS, STAGE_ROWS, TEXT_AREAS } from "./layout.ts"
 
 const SCENE_UNIFORMS = SCENE_FIELDS.map(field => {
@@ -143,9 +143,8 @@ const POWER_SYMBOLS = [
   ["1111111", "0111110", "0011100", "0001000", "0010100", "0111110", "1111111"],
   // Hemorrhage: a burst.
   ["1001001", "0101010", "0011100", "1111111", "0011100", "0101010", "1001001"],
-  // Melt: a drop.
-  ["0001000", "0011100", "0011100", "0111110", "1111111", "1111111", "0111110"],
-  // Leech: blank here, because it has a finer picture of its own below.
+  // Melt and leech: blank here, because they have finer pictures of their own below.
+  ["0000000", "0000000", "0000000", "0000000", "0000000", "0000000", "0000000"],
   ["0000000", "0000000", "0000000", "0000000", "0000000", "0000000", "0000000"],
   // Heartbeat: a heart.
   ["0110110", "1111111", "1111111", "1111111", "0111110", "0011100", "0001000"],
@@ -164,25 +163,48 @@ const LEECH_PICTURE = [
   "######........",
   ".###..........",
 ]
-const LEECH_COLUMNS = LEECH_PICTURE[0]!.length
-const LEECH_ROWS = LEECH_PICTURE.length
-/** 0 is paper, 1 is red and 2 is dark. */
-const LEECH_DOTS = LEECH_PICTURE.flatMap(row => [...row].map(dot => ".#o".indexOf(dot)))
+
+/** The drop for melt, from the same hand-drawn sheet. */
+const DROP_PICTURE = [
+  "...#...",
+  "...#...",
+  "..###..",
+  "..###..",
+  ".#####.",
+  ".#####.",
+  "#######",
+  "#######",
+  "#######",
+  ".#####.",
+  "..###..",
+]
+
+/**
+ * A shader function that says what a picture has at a point: 0 is paper, 1 is
+ * red and 2 is dark. `dotSize` is the width of one of its dots, in cells.
+ */
+function pictureFunction(name: string, picture: string[], dotSize: number) {
+  const dots = picture.flatMap(row => [...row].map(dot => ".#o".indexOf(dot)))
+  const table = `${name.toUpperCase()}_DOTS`
+  return `
+const int ${table}[${dots.length}] = int[${dots.length}](${dots.join(", ")});
+int ${name}_at(vec2 within_cell) {
+  const ivec2 SIZE = ivec2(${picture[0]!.length}, ${picture.length});
+  ivec2 picture_dot = ivec2(floor(within_cell / ${dotSize.toFixed(4)} + vec2(SIZE) * .5));
+  if (any(lessThan(picture_dot, ivec2(0))) || any(greaterThanEqual(picture_dot, SIZE))) return 0;
+  return ${table}[picture_dot.y * SIZE.x + picture_dot.x];
+}
+`
+}
+const LEECH_DOT_SIZE = 0.054
+const DROP_DOT_SIZE = 0.07
 
 const POWER_MARKS = `
 const int POWER_SYMBOLS[${POWER_SYMBOLS.length}] = int[${POWER_SYMBOLS.length}](${POWER_SYMBOLS.join(", ")});
 const float SYMBOL_DOT = .1;
 const vec4 SYMBOL_RED = vec4(.80, .04, .13, 1.);
-const int LEECH_DOTS[${LEECH_DOTS.length}] = int[${LEECH_DOTS.length}](${LEECH_DOTS.join(", ")});
-const ivec2 LEECH_SIZE = ivec2(${LEECH_COLUMNS}, ${LEECH_ROWS});
-const float LEECH_DOT = .054;
-
-/** What the leech's picture has at a point: 0 is paper, 1 is red and 2 is dark. */
-int leech_picture_at(vec2 within_cell) {
-  ivec2 picture_dot = ivec2(floor(within_cell / LEECH_DOT + vec2(LEECH_SIZE) * .5));
-  if (any(lessThan(picture_dot, ivec2(0))) || any(greaterThanEqual(picture_dot, LEECH_SIZE))) return 0;
-  return LEECH_DOTS[picture_dot.y * LEECH_SIZE.x + picture_dot.x];
-}
+${pictureFunction("leech_picture", LEECH_PICTURE, LEECH_DOT_SIZE)}
+${pictureFunction("drop_picture", DROP_PICTURE, DROP_DOT_SIZE)}
 
 /** A pale, empty block with the blood running out of it. */
 vec4 mark_anemia(vec4 printed, vec2 within_cell) {
@@ -226,11 +248,9 @@ vec4 mark_power(vec4 printed, int power, vec2 within_cell) {
   if (inside && ((POWER_SYMBOLS[(power - 1) * 7 + symbol_dot.y] >> (6 - symbol_dot.x)) & 1) == 1) {
     return SYMBOL_RED;
   }
-  if (power == ${LEECH}) {
-    int picture = leech_picture_at(within_cell);
-    if (picture == 1) return SYMBOL_RED;
-    if (picture == 2) return vec4(PAPER, .03);
-  }
+  int picture = power == ${LEECH} ? leech_picture_at(within_cell) : power == ${MELT} ? drop_picture_at(within_cell) : 0;
+  if (picture == 1) return SYMBOL_RED;
+  if (picture == 2) return vec4(PAPER, .03);
   return vec4(PAPER, .74 + .24 * sin(goo_seconds * 5.));
 }
 `
