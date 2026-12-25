@@ -2,6 +2,7 @@
 import { boostHeat, createBoost } from "./boost.ts"
 import { createDebugTools } from "./debug.ts"
 import { CLEAR_STYLES, type ClearStyle, type Engine, loadEngine, STEP_MS } from "./engine.ts"
+import { createFullscreenButton } from "./fullscreen.ts"
 import { type Command, listenToKeyboard } from "./keyboard.ts"
 import { fitCellSize, PREVIEW_STRENGTHS, USED_HOLD_STRENGTH } from "./layout.ts"
 import { createPanels, type Message } from "./panels.ts"
@@ -36,6 +37,7 @@ function runGame(engine: Engine, stage: HTMLElement, canvas: HTMLCanvasElement) 
   const stamps = createStamps(document.getElementById("stamps")!)
   const boost = createBoost(reducedMotion)
   const powerList = createPowerList()
+  createFullscreenButton()
   const scoreboard = createScoreboard()
   let printer = createPrinter(canvas)
   const keyboard = listenToKeyboard(obey)

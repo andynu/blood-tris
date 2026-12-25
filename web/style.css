@@ -91,9 +91,8 @@ body {
 }
 .title { left: calc(1 * var(--cell)); top: calc(.5 * var(--cell)); color: var(--red); }
 
-#sound-button {
+.corner-button {
   position: absolute;
-  right: calc(.9 * var(--cell));
   top: calc(.55 * var(--cell));
   padding: 0 .4ch;
   border: 0;
@@ -103,8 +102,10 @@ body {
   font-size: .93em;
   cursor: pointer;
 }
-#sound-button:hover { color: #fff; }
-#sound-button:focus-visible { outline: 1px solid var(--bright-red); outline-offset: 3px; }
+.corner-button:hover { color: #fff; }
+.corner-button:focus-visible { outline: 1px solid var(--bright-red); outline-offset: 3px; }
+#sound-button { right: calc(.9 * var(--cell)); }
+#fullscreen-button { right: calc(4.6 * var(--cell)); }
 
 .hold-panel { left: calc(1 * var(--cell)); top: calc(2.4 * var(--cell)); }
 .next-panel { left: calc(20 * var(--cell)); top: calc(2.4 * var(--cell)); }
@@ -279,6 +280,8 @@ body {
   left: calc(20 * var(--cell));
   top: calc(14 * var(--cell));
 }
+/* Room for a fingertip around the small words. */
+[data-touch] .corner-button::after { content: ""; position: absolute; inset: -12px 0; }
 .touch-commands button, #name-form button {
   min-height: 44px;
   padding: 0 1.2ch;

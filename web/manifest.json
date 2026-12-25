@@ -1,0 +1,9 @@
+{
+  "name": "blood-tris",
+  "short_name": "blood-tris",
+  "start_url": "./",
+  "display": "fullscreen",
+  "background_color": "#0a0a0a",
+  "theme_color": "#0a0a0a",
+  "icons": [{ "src": "icon.png", "sizes": "512x512", "type": "image/png" }]
+}

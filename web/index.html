@@ -5,6 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>blood-tris</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 3 3'><path fill='%23dc1f3a' d='M0 1h3v1H2v1H1V2H0z'/></svg>">
+  <!-- Added to a Home Screen, the game opens without the browser around it. -->
+  <link rel="manifest" href="manifest.json">
+  <link rel="apple-touch-icon" href="icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="theme-color" content="#0a0a0a">
   <link rel="preload" href="fonts/openmono-kinky-400.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
   <script type="module" src="main.js"></script>
@@ -17,7 +23,8 @@
     <canvas id="board" role="img" aria-label="the board"></canvas>
 
     <h1 class="title">blood-tris</h1>
-    <button id="sound-button" type="button" title="m">sound on</button>
+    <button id="fullscreen-button" class="corner-button" type="button" hidden>full screen</button>
+    <button id="sound-button" class="corner-button" type="button" title="m">sound on</button>
 
     <section class="panel hold-panel"><h2>hold</h2></section>
     <section class="panel next-panel"><h2>next</h2></section>

@@ -49,7 +49,7 @@ function buildPage() {
       .replaceAll(/(from\s+"\.\/[\w-]+)\.ts"/g, '$1.js"')
     writeFileSync(join(output, `${basename(file, ".ts")}.js`), script)
   }
-  for (const file of ["index.html", "style.css"]) cpSync(join(project, "web", file), join(output, file))
+  for (const file of ["index.html", "style.css", "manifest.json", "icon.png"]) cpSync(join(project, "web", file), join(output, file))
   cpSync(join(project, "web", "fonts"), join(output, "fonts"), { recursive: true })
   cpSync(join(project, "THIRD-PARTY-LICENSE-blood.txt"), join(output, "THIRD-PARTY-LICENSE-blood.txt"))
 }
