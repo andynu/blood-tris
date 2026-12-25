@@ -1,16 +1,19 @@
 // Runs the game: keys in, fixed steps, picture out.
 import { createDebugTools } from "./debug.ts"
-import { type Engine, loadEngine, STEP_MS } from "./engine.ts"
+import { CLEAR_STYLES, type ClearStyle, type Engine, loadEngine, STEP_MS } from "./engine.ts"
 import { type Command, listenToKeyboard } from "./keyboard.ts"
 import { fitCellSize, PREVIEW_STRENGTHS, USED_HOLD_STRENGTH } from "./layout.ts"
 import { createPanels, type Message } from "./panels.ts"
 import { createPrinter } from "./printer.ts"
 import { createSound } from "./sound.ts"
+import { createStamps } from "./stamps.ts"
 
 /** After a stall, carry on from where the game was instead of racing to catch up. */
 const LONGEST_FRAME_MS = 100
 const FRAME_TIMES_KEPT = 600
 
+// ?seed=5 repeats a game, ?clear=slosh or ?clear=burst picks one way for rows to clear,
+// and ?debug adds the tools in debug.ts.
 const options = new URLSearchParams(location.search)
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)")
 
@@ -19,11 +22,17 @@ function newSeed(): number {
   return chosen > 0 ? chosen >>> 0 : crypto.getRandomValues(new Uint32Array(1))[0]
 }
 
+function chosenClearStyle(): ClearStyle {
+  return CLEAR_STYLES.find(style => style === options.get("clear")) ?? "mixed"
+}
+
 function runGame(engine: Engine, stage: HTMLElement, canvas: HTMLCanvasElement) {
   const sound = createSound()
   const panels = createPanels({ onSoundButton: toggleMuted })
+  const stamps = createStamps(document.getElementById("stamps")!)
   const printer = createPrinter(canvas)
   const keyboard = listenToKeyboard(obey)
+  const settings = { clearStyle: chosenClearStyle() }
 
   let waitingToStart = true
   let lastFrameAt = 0
@@ -41,25 +50,34 @@ function runGame(engine: Engine, stage: HTMLElement, canvas: HTMLCanvasElement) 
   }
 
   function toggleMuted() {
+    sound.wake()
     sound.setMuted(!sound.isMuted())
     panels.showMuted(sound.isMuted())
   }
 
   function obey(command: Command) {
+    if (command === "mute") return toggleMuted()
     sound.wake()
-    const { phase } = engine.status()
-    if (command === "mute") toggleMuted()
     if (command === "start") {
-      if (waitingToStart) waitingToStart = false
-      else if (phase === "over") restart()
+      if (waitingToStart) begin()
+      else if (engine.status().phase === "over") restart()
+      else if (engine.status().phase === "paused") engine.togglePause()
     }
-    if (command === "pause" && !waitingToStart) engine.togglePause()
-    if (command === "restart" && !waitingToStart) restart()
+    if (waitingToStart) return
+    if (command === "pause") engine.togglePause()
+    if (command === "restart") restart()
+  }
+
+  function begin() {
+    waitingToStart = false
+    keyboard.releaseAll()
   }
 
   function restart() {
     engine.start(newSeed(), reducedMotion.matches)
+    engine.setClearStyle(settings.clearStyle)
     keyboard.releaseAll()
+    stamps.clear()
     unspentMs = 0
   }
 
@@ -72,12 +90,19 @@ function runGame(engine: Engine, stage: HTMLElement, canvas: HTMLCanvasElement) 
 
   function draw() {
     const status = engine.status()
-    sound.play(engine.takeEvents())
+    const events = engine.takeEvents()
+    sound.play(events)
+    stamps.show(events)
     const strengths = [...PREVIEW_STRENGTHS]
     if (status.holdUsed) strengths[0] = USED_HOLD_STRENGTH
     printer.print(engine.draw(), strengths)
     panels.showStatus(status)
     panels.showMessage(currentMessage(status.phase))
+  }
+
+  function keepFrameTime(times: number[], duration: number) {
+    times.push(duration)
+    if (times.length > FRAME_TIMES_KEPT) times.shift()
   }
 
   function runFrame(now: number) {
@@ -94,10 +119,8 @@ function runGame(engine: Engine, stage: HTMLElement, canvas: HTMLCanvasElement) 
     else if (stepCount > 0) engine.advance(keyboard.heldButtons(), keyboard.takePressedButtons(), stepCount)
     draw()
 
-    timesBetweenFrames.push(elapsedMs)
-    timesWorking.push(performance.now() - startedAt)
-    if (timesBetweenFrames.length > FRAME_TIMES_KEPT) timesBetweenFrames.shift()
-    if (timesWorking.length > FRAME_TIMES_KEPT) timesWorking.shift()
+    keepFrameTime(timesBetweenFrames, elapsedMs)
+    keepFrameTime(timesWorking, performance.now() - startedAt)
   }
 
   function resize() {
@@ -112,20 +135,20 @@ function runGame(engine: Engine, stage: HTMLElement, canvas: HTMLCanvasElement) 
     if (!waitingToStart && !clock.frozen && engine.status().phase === "playing") engine.togglePause()
   }
 
-  engine.start(newSeed(), reducedMotion.matches)
+  restart()
+  panels.showMuted(sound.isMuted())
   reducedMotion.addEventListener("change", () => engine.setCalm(reducedMotion.matches))
   addEventListener("resize", resize)
   addEventListener("blur", pauseWhenAway)
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) pauseWhenAway()
   })
-  panels.showMuted(sound.isMuted())
   resize()
   requestAnimationFrame(runFrame)
 
   if (options.has("debug")) {
-    Object.assign(window, { bloodtris: createDebugTools(engine, clock) })
-    waitingToStart = false
+    Object.assign(window, { bloodtris: createDebugTools(engine, clock, settings) })
+    begin()
   }
 }
 

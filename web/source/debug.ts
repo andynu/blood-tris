@@ -1,15 +1,28 @@
-// Tools for looking at one exact moment. Add ?debug to the address, then use
-// `bloodtris` in the console:
+// Tools for looking at one exact moment. Add ?debug to the address.
 //
+// Keys, while playing:
+//   1 2 3 4   set up that many rows, ready to clear by dropping the piece
+//   b         how rows clear: mixed, slosh or burst
+//   l         one level up
+//
+// In the console:
 //   bloodtris.freeze()                       stop the clock
 //   bloodtris.setBoard(["##.#######", ...])  fill the bottom rows (. is empty; # or IOTSZJL is filled)
 //   bloodtris.setFalling("T", 0, 5, 3)       piece, quarter turns, row, column
 //   bloodtris.press("hardDrop")              one press, on the next step
 //   bloodtris.step(120)                      run 120 ms and draw
 //   bloodtris.thaw()                         start the clock again
-import { type Button, BUTTONS, COLUMNS, type Engine, HIDDEN_ROWS, ROWS, STEP_MS } from "./engine.ts"
+//   bloodtris.frameTimes()                   how the last ten seconds ran
+import {
+  type Button, BUTTONS, CLEAR_STYLES, type ClearStyle, COLUMNS, type Engine, HIDDEN_ROWS, ROWS, STEP_MS,
+} from "./engine.ts"
 
 const KIND_LETTERS = " IOTSZJL"
+const HIGHEST_DEBUG_LEVEL = 20
+/** Full rows but for the last column. Something is left on top, to watch it fall. */
+const ROWS_TO_CLEAR = ["IZOOSSJJJ.", "IZZLLLTTT.", "LLIIIIOOT.", "LZZSSJOOT."]
+const ROWS_ABOVE = [".T........", "TTT..LLL..", "OO.SSL.ZZ."]
+const ROWS_BELOW = ["I.ZL.OOTJJ", "OOSS.OOLLL"]
 
 export type Clock = {
   frozen: boolean
@@ -19,16 +32,62 @@ export type Clock = {
   frameTimes(): { between: number[]; working: number[] }
 }
 
+type Settings = { clearStyle: ClearStyle }
+
 function summarize(times: number[]) {
   const sorted = [...times].sort((first, second) => first - second)
   const at = (share: number) => Number((sorted[Math.floor(share * (sorted.length - 1))] ?? 0).toFixed(2))
   return { median: at(0.5), slowestTwentieth: at(0.95), slowest: at(1), frames: sorted.length }
 }
 
-export function createDebugTools(engine: Engine, clock: Clock) {
+export function createDebugTools(engine: Engine, clock: Clock, settings: Settings) {
   let pressedButtons = 0
+  const notice = document.getElementById("debug-notice")!
+
+  function setBoard(picture: string[]) {
+    const emptyRows = ROWS - picture.length
+    for (let row = 0; row < ROWS; row++) {
+      for (let column = 0; column < COLUMNS; column++) {
+        const symbol = picture[row - emptyRows]?.[column] ?? "."
+        const kind = symbol === "#" ? KIND_LETTERS.indexOf("J") : Math.max(0, KIND_LETTERS.indexOf(symbol))
+        engine.debugSetCell(row, column, kind)
+      }
+    }
+    clock.run(0, 0)
+  }
+
+  function setFalling(letter: string, rotation: number, visibleRow: number, column: number) {
+    engine.debugSetFalling(KIND_LETTERS.indexOf(letter), rotation, visibleRow + HIDDEN_ROWS, column)
+    clock.run(0, 0)
+  }
+
+  function setUpClear(rowCount: number) {
+    setBoard([...ROWS_ABOVE, ...ROWS_TO_CLEAR.slice(0, rowCount), ...ROWS_BELOW])
+    setFalling("I", 1, 2, COLUMNS - 3)
+  }
+
+  function showNotice() {
+    notice.textContent = `debug. 1 to 4: set up a clear, then space. b: ${settings.clearStyle}. l: level up.`
+    notice.hidden = false
+  }
+
+  addEventListener("keydown", event => {
+    if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) return
+    if (/^[1-4]$/.test(event.key)) setUpClear(Number(event.key))
+    if (event.key === "b") {
+      settings.clearStyle = CLEAR_STYLES[(CLEAR_STYLES.indexOf(settings.clearStyle) + 1) % CLEAR_STYLES.length]
+      engine.setClearStyle(settings.clearStyle)
+      showNotice()
+    }
+    if (event.key === "l") engine.debugSetLevel(Math.min(engine.status().level + 1, HIGHEST_DEBUG_LEVEL))
+  })
+  showNotice()
+
   return {
     engine,
+    setBoard,
+    setFalling,
+    setUpClear,
     freeze() {
       clock.frozen = true
     },
@@ -41,21 +100,6 @@ export function createDebugTools(engine: Engine, clock: Clock) {
     },
     press(button: Button) {
       pressedButtons |= BUTTONS[button]
-    },
-    setBoard(picture: string[]) {
-      const emptyRows = ROWS - picture.length
-      for (let row = 0; row < ROWS; row++) {
-        for (let column = 0; column < COLUMNS; column++) {
-          const symbol = picture[row - emptyRows]?.[column] ?? "."
-          const kind = symbol === "#" ? KIND_LETTERS.indexOf("J") : Math.max(0, KIND_LETTERS.indexOf(symbol))
-          engine.debugSetCell(row, column, kind)
-        }
-      }
-      clock.run(0, 0)
-    },
-    setFalling(letter: string, rotation: number, visibleRow: number, column: number) {
-      engine.debugSetFalling(KIND_LETTERS.indexOf(letter), rotation, visibleRow + HIDDEN_ROWS, column)
-      clock.run(0, 0)
     },
     frameTimes() {
       const { between, working } = clock.frameTimes()

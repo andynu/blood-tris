@@ -1,4 +1,6 @@
-/* Fonts are OpenMono, under the SIL Open Font License. See fonts/OpenMono-OFL.txt. */
+/* Fonts are OpenMono, under the SIL Open Font License. See fonts/OpenMono-OFL.txt.
+   The stamps and paper grain are adapted from https://github.com/anomalyco/blood
+   (MIT License, Copyright (c) 2026 Anomaly). See THIRD-PARTY-LICENSE-blood.txt. */
 @font-face {
   font-family: "OpenMono"; font-weight: 400; font-display: swap;
   src: url("fonts/openmono-kinky-400.woff2") format("woff2");
@@ -18,6 +20,7 @@
   --bright-red: #f4475f;
   --heading-ink: #f2f2f2;
   --body-ink: #a2a2a2;
+  --quiet-ink: #8a8a8a;
   --fallback-fonts: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
 }
 
@@ -35,14 +38,44 @@ body {
   font: 400 15px/1.65 "OpenMono", var(--fallback-fonts);
 }
 
-/* The stage is 26 by 23 cells. layout.ts places the drawings on the same grid. */
+/* ---- behind everything ---- */
+
+#mood { --danger: 0; position: fixed; inset: 0; overflow: hidden; }
+#mood::before {
+  content: "";
+  position: absolute;
+  inset: -20%;
+  opacity: calc(.45 + .55 * var(--danger));
+  transition: opacity 1.2s;
+  background:
+    radial-gradient(38% 46% at 30% 34%, rgb(38 8 14), transparent 70%),
+    radial-gradient(34% 40% at 72% 64%, rgb(34 7 13), transparent 70%),
+    radial-gradient(60% 34% at 50% 104%, rgb(calc(30 + 60 * var(--danger)) 7 14), transparent 72%);
+  animation: drift 46s ease-in-out infinite alternate;
+}
+#mood::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  opacity: .03;
+  background: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='260' height='260'><filter id='g'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' seed='9'/><feColorMatrix type='saturate' values='0'/></filter><rect width='100%' height='100%' filter='url(%23g)'/></svg>");
+}
+@keyframes drift {
+  from { transform: translate(-3%, 2%) rotate(-2deg); }
+  to { transform: translate(4%, -3%) rotate(3deg); }
+}
+
+/* ---- the stage: 26 by 23 cells, the same grid that layout.ts draws on ---- */
+
 #stage {
   --cell: 30px;
   position: relative;
   width: calc(26 * var(--cell));
   height: calc(23 * var(--cell));
 }
-#board { position: absolute; inset: 0; width: 100%; height: 100%; }
+#board { position: absolute; inset: 0; width: 100%; height: 100%; transition: opacity .12s; }
+/* Words have to be read over the board while it waits. */
+#stage[data-message="ready"] #board, #stage[data-message="paused"] #board { opacity: .3; }
 
 .title, .panel, .message { position: absolute; margin: 0; }
 
@@ -83,24 +116,28 @@ body {
   line-height: 1.3;
   font-variant-numeric: tabular-nums;
 }
+.numbers #next-level { margin-top: -.6em; color: var(--quiet-ink); font-size: .86em; }
 
 .controls {
   left: calc(20 * var(--cell));
-  top: calc(14 * var(--cell));
+  top: calc(13.6 * var(--cell));
   display: grid;
   grid-template-columns: 6ch auto;
   font-size: .93em;
+  line-height: 1.6;
 }
 .controls dt { color: var(--heading-ink); }
 .controls dd { margin: 0; }
 
+/* ---- words over the board ---- */
+
 .message {
   left: calc(8 * var(--cell));
-  top: calc(9.4 * var(--cell));
+  top: calc(8.6 * var(--cell));
   width: calc(10 * var(--cell));
   padding: 0 .5ch;
   text-align: center;
-  color: var(--body-ink);
+  color: var(--heading-ink);
 }
 .message p { margin: 0 0 .5em; }
 .call { color: #fff; }
@@ -112,11 +149,31 @@ body {
   border-left: .42em solid var(--red);
   border-right: 0;
 }
+/* Let the blood rise before saying so. */
+#over-message { animation: appear .3s 1.1s both; }
+#over-message .call::before { border-left-color: #fff; }
+#over-message .stamp { color: #fff; }
+#over-message .stamp::before { background: var(--ground); }
+@keyframes appear { from { opacity: 0; } }
+
+#debug-notice {
+  position: absolute;
+  left: calc(1 * var(--cell));
+  top: calc(15.4 * var(--cell));
+  width: calc(6 * var(--cell));
+  margin: 0;
+  color: var(--quiet-ink);
+  font-size: .86em;
+  line-height: 1.5;
+}
+
+/* ---- stamps ---- */
 
 .stamp {
   position: relative;
   z-index: 0;
   display: inline-block;
+  margin: 0;
   padding: 0 .5ch;
   color: var(--ground);
   font-weight: 700;
@@ -131,5 +188,34 @@ body {
   inset: -1px 0;
   border-radius: 2px;
   background: var(--red);
-  filter: url(#stamp-ink);
+  filter: var(--edge, url(#stamp-ink-0));
+}
+.stamp.large { font-size: 2em; line-height: 1.35; }
+
+#stamps {
+  position: absolute;
+  left: calc(8 * var(--cell));
+  top: calc(5 * var(--cell));
+  width: calc(10 * var(--cell));
+  display: grid;
+  justify-items: center;
+  gap: .5em;
+  pointer-events: none;
+}
+/* The thump of rubber on paper: in, squashed and settled in a tenth of a second. */
+.landing { font-size: 1.25em; animation: land 1.38s cubic-bezier(.22, 1, .36, 1) both; }
+@keyframes land {
+  0% { opacity: 0; transform: rotate(calc(var(--tilt) + 1.6deg)) scale(1.24); filter: blur(2.4px); }
+  1.5% { opacity: 1; transform: rotate(calc(var(--tilt) + .6deg)) scale(1.16); filter: blur(.6px); }
+  4.5% { opacity: 1; transform: rotate(var(--tilt)) scale(.95); filter: blur(0); }
+  8%, 66% { opacity: 1; transform: rotate(var(--tilt)) scale(1); filter: blur(0); }
+  100% { opacity: 0; transform: rotate(var(--tilt)) scale(.98); filter: blur(1.4px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #mood::before { animation: none; transition: none; }
+  #over-message { animation: none; }
+  .landing { animation-name: hold; }
+  /* Still one animation, because its end is what takes the stamp away. */
+  @keyframes hold { from, to { transform: rotate(var(--tilt)); } }
 }

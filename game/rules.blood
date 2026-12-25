@@ -230,6 +230,18 @@ pub fn Game.landing_piece(game: Game) -> Piece {
     landing
 }
 
+/// How many visible rows the stack reaches up.
+pub fn Game.stack_height(game: Game) -> i32 {
+    for row in HIDDEN_ROWS..ROWS {
+        for column in 0..COLUMNS {
+            if game.cells[cell_index(row, column)] != EMPTY { return ROWS - row }
+        }
+    }
+    0
+}
+
+pub fn Game.rows_to_next_level(game: Game) -> u32 { ROWS_PER_LEVEL - game.cleared_row_total % ROWS_PER_LEVEL }
+
 // ---- pieces arriving ----
 
 fn emit(mut game: Game, event: Event) {

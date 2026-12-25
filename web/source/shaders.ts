@@ -475,9 +475,13 @@ vec4 spray_ink(vec2 stage_point) {
   float here = spray_height(stage_point);
   if (here <= 0.) return NO_INK;
   float spacing = 1. / dots_per_cell;
-  return wet_light(normal_from_heights(
+  vec4 lit = wet_light(normal_from_heights(
     here, spray_height(stage_point + vec2(spacing, 0.)), spray_height(stage_point + vec2(0., spacing)), spacing
   ));
+  // The dots shrink away toward the edge of the stage, so nothing is cut off in a line.
+  vec2 to_edge = min(stage_point, STAGE_SIZE - stage_point);
+  float faded = smoothstep(0., 1.8, to_edge.x) * smoothstep(0., .9, STAGE_SIZE.y - stage_point.y);
+  return vec4(lit.rgb, lit.a * faded);
 }
 
 /** A dithered glow with a thin white cross. */

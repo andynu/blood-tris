@@ -113,6 +113,8 @@ export type Status = {
   level: number
   heldKind: number
   holdUsed: boolean
+  rowsToNextLevel: number
+  stackHeight: number
 }
 
 type Exports = {
@@ -149,7 +151,7 @@ const MASS_LENGTH = MASS_COLUMNS * MASS_ROWS
 export const CLEAR_STYLES = ["mixed", "slosh", "burst"] as const
 export type ClearStyle = (typeof CLEAR_STYLES)[number]
 
-const STATUS_LENGTH = 6
+const STATUS_LENGTH = 8
 const NUMBERS_PER_EVENT = 6
 const EVENT_CAPACITY = 64
 const STACK_TEXELS_LENGTH = COLUMNS * STRIP_CAPACITY * 4
@@ -212,10 +214,13 @@ function createEngine(game: Exports) {
     },
     status(): Status {
       game.bloodtris_read_status(world, 1, status, STATUS_LENGTH)
-      const [phase, score, clearedRows, level, heldKind, holdUsed] = new Int32Array(
+      const [phase, score, clearedRows, level, heldKind, holdUsed, rowsToNextLevel, stackHeight] = new Int32Array(
         game.memory.buffer, status, STATUS_LENGTH,
       )
-      return { phase: PHASES[phase], score, clearedRows, level, heldKind, holdUsed: holdUsed === 1 }
+      return {
+        phase: PHASES[phase], score, clearedRows, level, heldKind, holdUsed: holdUsed === 1, rowsToNextLevel,
+        stackHeight,
+      }
     },
     takeEvents(): GameEvent[] {
       const eventCount = game.bloodtris_take_events(world, 1, eventNumbers, EVENT_CAPACITY * NUMBERS_PER_EVENT)

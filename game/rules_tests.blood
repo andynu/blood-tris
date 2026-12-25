@@ -400,6 +400,33 @@ test "ten rows raise the level" {
     assert game.level == 2
 }
 
+test "a higher level makes pieces fall faster in play" {
+    let slow = game_with(KIND_O)
+    let fast = game_with(KIND_O)
+    fast.level = 5
+    wait_ms(mut slow, 1000)
+    wait_ms(mut fast, 1000)
+    assert slow.falling.row == HIDDEN_ROWS + 1
+    assert fast.falling.row == HIDDEN_ROWS + 2
+}
+
+test "the rows left in a level count down and start over" {
+    let game = game_with(KIND_I)
+    assert game.rows_to_next_level() == 10
+    points_for_clear(mut game, 4)
+    assert game.rows_to_next_level() == 6
+    points_for_clear(mut game, 4)
+    points_for_clear(mut game, 3)
+    assert game.level == 2 && game.rows_to_next_level() == 9
+}
+
+test "the stack height is that of its tallest column" {
+    let game = game_with(KIND_O)
+    assert game.stack_height() == 0
+    draw_floor(mut game, ["...#......", "#..#.....#"])
+    assert game.stack_height() == 2
+}
+
 // ---- hold ----
 
 test "hold stores a piece once per turn, then swaps" {

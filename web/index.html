@@ -10,7 +10,10 @@
   <script type="module" src="main.js"></script>
 </head>
 <body>
-  <main id="stage">
+  <!-- Barely visible plumes that redden as the stack climbs, and a little paper grain. -->
+  <div id="mood" aria-hidden="true"></div>
+
+  <main id="stage" data-message="none">
     <canvas id="board" role="img" aria-label="the board"></canvas>
 
     <h1 class="title">blood-tris</h1>
@@ -23,6 +26,7 @@
       <dt>score</dt><dd id="score">0</dd>
       <dt>rows</dt><dd id="cleared-rows">0</dd>
       <dt>level</dt><dd id="level">1</dd>
+      <dd id="next-level">faster in 10 rows</dd>
     </dl>
 
     <dl class="panel controls">
@@ -37,24 +41,41 @@
       <dt>m</dt><dd>sound</dd>
     </dl>
 
+    <div id="stamps" role="status"></div>
+
     <div class="message" id="ready-message" hidden>
-      <p>rows of blood. <span class="call">press enter to start.</span></p>
+      <p>fill a row to drain it.</p>
+      <p class="call">press enter to start.</p>
     </div>
     <div class="message" id="paused-message" hidden>
       <p><strong class="stamp">paused</strong></p>
-      <p><span class="call">press p to go on.</span></p>
+      <p class="call">press p to go on.</p>
     </div>
     <div class="message" id="over-message" hidden>
-      <p><strong class="stamp">game over</strong></p>
-      <p><span id="final-score">0</span> points. <span class="call">press enter to play again.</span></p>
+      <p><strong class="stamp large">game over</strong></p>
+      <p><span id="final-score">0</span> points.</p>
+      <p class="call">press enter to play again.</p>
     </div>
     <p class="message" id="problem" role="alert" hidden></p>
+    <p id="debug-notice" hidden></p>
   </main>
 
-  <!-- Roughens the red behind a stamp, never the letters. -->
+  <!-- These roughen the red behind a stamp, never the letters. Each seed wears differently. -->
   <svg width="0" height="0" aria-hidden="true">
-    <filter id="stamp-ink" x="-12%" y="-25%" width="124%" height="150%" color-interpolation-filters="sRGB">
+    <filter id="stamp-ink-0" x="-12%" y="-25%" width="124%" height="150%" color-interpolation-filters="sRGB">
       <feTurbulence type="fractalNoise" baseFrequency="0.055 0.085" numOctaves="2" seed="7" result="noise"/>
+      <feDisplacementMap in="SourceGraphic" in2="noise" scale="3.4" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+    <filter id="stamp-ink-1" x="-12%" y="-25%" width="124%" height="150%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.055 0.085" numOctaves="2" seed="19" result="noise"/>
+      <feDisplacementMap in="SourceGraphic" in2="noise" scale="3.4" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+    <filter id="stamp-ink-2" x="-12%" y="-25%" width="124%" height="150%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.055 0.085" numOctaves="2" seed="31" result="noise"/>
+      <feDisplacementMap in="SourceGraphic" in2="noise" scale="3.4" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+    <filter id="stamp-ink-3" x="-12%" y="-25%" width="124%" height="150%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.055 0.085" numOctaves="2" seed="43" result="noise"/>
       <feDisplacementMap in="SourceGraphic" in2="noise" scale="3.4" xChannelSelector="R" yChannelSelector="G"/>
     </filter>
   </svg>
