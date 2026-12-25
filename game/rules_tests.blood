@@ -342,8 +342,15 @@ test "rows clear when they are not next to each other" {
     assert reported_mask == (1u32 << 20) | (1u32 << 22)
 }
 
-/// Clear `row_count` rows with an upright I dropped down the left edge, and return the points.
+/// Clear `row_count` rows with an upright I dropped down the left edge, and return
+/// the points. Any boost is over by then.
 fn points_for_clear(mut game: Game, row_count: u64) -> u32 {
+    game.boost_factor = 1
+    game.boost_left_ms = 0
+    boosted_points_for_clear(mut game, row_count)
+}
+
+fn boosted_points_for_clear(mut game: Game, row_count: u64) -> u32 {
     game.cells = [EMPTY; 240]
     for i in 0..4u64 {
         for column in 1..COLUMNS { game.cells[cell_index(ROWS - 4 + i.to_i32(), column)] = KIND_J }
@@ -425,6 +432,54 @@ test "the stack height is that of its tallest column" {
     assert game.stack_height() == 0
     draw_floor(mut game, ["...#......", "#..#.....#"])
     assert game.stack_height() == 2
+}
+
+// ---- boosts ----
+
+test "more rows at once earn a larger and longer boost" {
+    let factors: [u32; 4] = [2, 3, 4, 5]
+    let durations_ms: [u32; 4] = [5000, 8000, 11000, 15000]
+    for i in 0..4u64 {
+        let game = game_with(KIND_I)
+        assert game.boost_factor == 1 && game.boost_share() == 0
+        points_for_clear(mut game, i + 1)
+        assert game.boost_factor == factors[i] && game.boost_share() == 1000
+        for _ in 0..(durations_ms[i] / STEP_MS - 1) { run_boost(mut game) }
+        assert game.boost_factor == factors[i]
+        run_boost(mut game)
+        assert game.boost_factor == 1 && game.boost_share() == 0
+    }
+}
+
+test "a boost multiplies the next clear and drops, but not the clear that earned it" {
+    let game = game_with(KIND_I)
+    assert points_for_clear(mut game, 2) == 300
+    // One row and a combo of two is 150, times three.
+    assert boosted_points_for_clear(mut game, 1) == 450
+    game.falling = Piece { kind: KIND_O, rotation: 0, row: 10, column: 7 }
+    let distance = (game.landing_piece().row - 10).to_u32()
+    let score_before = game.score
+    press(mut game, BUTTON_HARD_DROP)
+    assert game.score - score_before == 3 * 2 * distance
+}
+
+test "a smaller clear leaves a larger boost alone, and an equal one restarts it" {
+    let game = game_with(KIND_I)
+    points_for_clear(mut game, 3)
+    for _ in 0..200u32 { run_boost(mut game) }
+    boosted_points_for_clear(mut game, 1)
+    assert game.boost_factor == 4 && game.boost_left_ms < 10001
+    boosted_points_for_clear(mut game, 3)
+    assert game.boost_factor == 4 && game.boost_left_ms == 11000
+}
+
+test "a boost waits while the game is paused" {
+    let game = game_with(KIND_I)
+    points_for_clear(mut game, 1)
+    game.toggle_pause()
+    let left_ms = game.boost_left_ms
+    wait_ms(mut game, 3000)
+    assert game.boost_left_ms == left_ms
 }
 
 // ---- hold ----

@@ -578,7 +578,14 @@ vec4 board_ink(vec2 point) {
   bool in_wall = beside_board && past_side.x > WALL_GAP && past_side.x < WALL_GAP + WALL_WIDTH;
   bool in_floor = past_side.x < WALL_GAP + WALL_WIDTH
     && point.y > BOARD_SIZE.y + WALL_GAP && point.y < BOARD_SIZE.y + WALL_GAP + WALL_WIDTH;
-  if (in_wall || in_floor) return vec4(GRAY, mix(.18, .62, smoothstep(0., 9., point.y)));
+  if (in_wall || in_floor) {
+    // A score multiplier heats the walls, and light runs up them.
+    float running = pow(.5 + .5 * sin(point.y * 1.3 + goo_seconds * 7.), 3.) * boost_shimmer;
+    vec3 hot = mix(vec3(.96, .20, .32), PAPER, running * .8);
+    float tone = mix(.18, .62, smoothstep(0., 9., point.y));
+    float glowing = step(.01, boost_heat);
+    return vec4(mix(GRAY, hot, glowing), tone + glowing * (.12 + .25 * boost_heat) + running * .4);
+  }
   if (past_side.x > 0. || past_side.y > 0.) return NO_INK;
   // One faint dot at each corner of the grid, to count columns by.
   vec2 from_corner = abs(point - round(point)) * dots_per_cell;
@@ -643,6 +650,8 @@ uniform vec2 preview_centres[${PREVIEW_COUNT}];
 uniform float preview_strength[${PREVIEW_COUNT}];
 uniform usampler2D stack_texture;
 uniform usampler2D strip_lookup;
+uniform float boost_heat;
+uniform float boost_shimmer;
 uniform bool has_spray;
 uniform highp sampler2D spray_texture;
 

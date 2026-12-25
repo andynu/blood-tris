@@ -22,6 +22,12 @@
     <section class="panel hold-panel"><h2>hold</h2></section>
     <section class="panel next-panel"><h2>next</h2></section>
 
+    <canvas id="boost-fire" aria-hidden="true"></canvas>
+    <div class="panel" id="boost" hidden>
+      <p><strong id="boost-factor"></strong></p>
+      <div class="boost-time"></div>
+    </div>
+
     <dl class="panel numbers">
       <dt>score</dt><dd id="score">0</dd>
       <dt>rows</dt><dd id="cleared-rows">0</dd>
@@ -54,8 +60,13 @@
     <div class="message" id="over-message" hidden>
       <p><strong class="stamp large">game over</strong></p>
       <p><span id="final-score">0</span> points.</p>
-      <p class="call">press enter to play again.</p>
+      <form id="name-form" hidden>
+        <label for="name-field" class="call">your name:</label>
+        <input id="name-field" type="text" autocomplete="off" spellcheck="false">
+      </form>
+      <p class="call again">press enter to play again.</p>
     </div>
+    <section id="scoreboard" aria-label="ten best scores"><ol id="scores"></ol></section>
     <p class="message" id="problem" role="alert" hidden></p>
     <p id="debug-notice" hidden></p>
   </main>

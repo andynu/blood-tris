@@ -23,7 +23,7 @@ fn World.advance(mut world: World, held_buttons: u32, pressed_buttons: u32) {
     world.spray.advance()
 }
 
-pub const STATUS_LENGTH: u64 = 8
+pub const STATUS_LENGTH: u64 = 10
 pub const NUMBERS_PER_EVENT: u64 = 6
 
 @export("bloodtris_world_size")
@@ -83,7 +83,8 @@ pub fn draw_spray(world: [World], mut mass: [f32]) -> u32 {
 }
 
 /// Phase (0 playing, 1 paused, 2 over), score, rows, level, held kind, hold used,
-/// rows left in this level, height of the stack.
+/// rows left in this level, height of the stack, score multiplier, and how much
+/// of its time is left in thousandths.
 @export("bloodtris_read_status")
 pub fn read_status(world: [World], mut status: [i32]) {
     if status.len() < STATUS_LENGTH { return }
@@ -99,6 +100,8 @@ pub fn read_status(world: [World], mut status: [i32]) {
     status[5] = if world[0].game.hold_used { 1 } else { 0 }
     status[6] = world[0].game.rows_to_next_level().to_i32()
     status[7] = world[0].game.stack_height()
+    status[8] = world[0].game.boost_factor.to_i32()
+    status[9] = world[0].game.boost_share().to_i32()
 }
 
 /// An event as a code and up to five numbers. The codes are repeated in `engine.ts`.

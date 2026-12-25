@@ -115,6 +115,10 @@ export type Status = {
   holdUsed: boolean
   rowsToNextLevel: number
   stackHeight: number
+  /** Multiplies every point. 1 when no boost is running. */
+  boostFactor: number
+  /** How much of the boost's time is left, from 1 to 0. */
+  boostShare: number
 }
 
 type Exports = {
@@ -151,7 +155,7 @@ const MASS_LENGTH = MASS_COLUMNS * MASS_ROWS
 export const CLEAR_STYLES = ["mixed", "slosh", "burst"] as const
 export type ClearStyle = (typeof CLEAR_STYLES)[number]
 
-const STATUS_LENGTH = 8
+const STATUS_LENGTH = 10
 const NUMBERS_PER_EVENT = 6
 const EVENT_CAPACITY = 64
 const STACK_TEXELS_LENGTH = COLUMNS * STRIP_CAPACITY * 4
@@ -214,12 +218,13 @@ function createEngine(game: Exports) {
     },
     status(): Status {
       game.bloodtris_read_status(world, 1, status, STATUS_LENGTH)
-      const [phase, score, clearedRows, level, heldKind, holdUsed, rowsToNextLevel, stackHeight] = new Int32Array(
-        game.memory.buffer, status, STATUS_LENGTH,
-      )
+      const [
+        phase, score, clearedRows, level, heldKind, holdUsed, rowsToNextLevel, stackHeight, boostFactor,
+        boostThousandths,
+      ] = new Int32Array(game.memory.buffer, status, STATUS_LENGTH)
       return {
         phase: PHASES[phase], score, clearedRows, level, heldKind, holdUsed: holdUsed === 1, rowsToNextLevel,
-        stackHeight,
+        stackHeight, boostFactor, boostShare: boostThousandths / 1000,
       }
     },
     takeEvents(): GameEvent[] {

@@ -59,6 +59,8 @@ export function createPrinter(canvas: HTMLCanvasElement) {
   const sceneUniforms = SCENE_FIELDS.map(field => ({ ...field, location: inkUniform(field.name) }))
   const previewStrength = inkUniform("preview_strength")
   const hasSpray = inkUniform("has_spray")
+  const boostHeatLocation = inkUniform("boost_heat")
+  const boostShimmerLocation = inkUniform("boost_shimmer")
 
   const stackTexture = createTexture(graphics)
   graphics.texStorage2D(graphics.TEXTURE_2D, 1, graphics.RGBA8UI, COLUMNS, STRIP_CAPACITY)
@@ -109,7 +111,8 @@ export function createPrinter(canvas: HTMLCanvasElement) {
       graphics.uniform1f(printUniform("dot_pitch"), DOT_PITCH * pixelRatio)
     },
 
-    print(picture: Picture, previewStrengths: number[]) {
+    /** The walls glow with `boostHeat`, and light runs up them with `boostShimmer`. Both go from 0 to 1. */
+    print(picture: Picture, previewStrengths: number[], boostHeat: number, boostShimmer: number) {
       if (graphics.isContextLost()) return
       bindTexture(TEXTURE_UNITS.stack, stackTexture)
       graphics.texSubImage2D(
@@ -126,6 +129,8 @@ export function createPrinter(canvas: HTMLCanvasElement) {
 
       graphics.useProgram(inkProgram)
       graphics.uniform1i(hasSpray, Number(picture.dropletCount > 0))
+      graphics.uniform1f(boostHeatLocation, boostHeat)
+      graphics.uniform1f(boostShimmerLocation, boostShimmer)
       graphics.uniform1fv(previewStrength, previewStrengths)
       let offset = 0
       for (const { type, count, location } of sceneUniforms) {

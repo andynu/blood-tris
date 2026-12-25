@@ -1,10 +1,12 @@
 // Runs the game: keys in, fixed steps, picture out.
+import { boostHeat, createBoost } from "./boost.ts"
 import { createDebugTools } from "./debug.ts"
 import { CLEAR_STYLES, type ClearStyle, type Engine, loadEngine, STEP_MS } from "./engine.ts"
 import { type Command, listenToKeyboard } from "./keyboard.ts"
 import { fitCellSize, PREVIEW_STRENGTHS, USED_HOLD_STRENGTH } from "./layout.ts"
 import { createPanels, type Message } from "./panels.ts"
 import { createPrinter } from "./printer.ts"
+import { createScoreboard } from "./scoreboard.ts"
 import { createSound } from "./sound.ts"
 import { createStamps } from "./stamps.ts"
 
@@ -30,6 +32,8 @@ function runGame(engine: Engine, stage: HTMLElement, canvas: HTMLCanvasElement) 
   const sound = createSound()
   const panels = createPanels({ onSoundButton: toggleMuted })
   const stamps = createStamps(document.getElementById("stamps")!)
+  const boost = createBoost(reducedMotion)
+  const scoreboard = createScoreboard()
   let printer = createPrinter(canvas)
   const keyboard = listenToKeyboard(obey)
   const settings = { clearStyle: chosenClearStyle() }
@@ -58,6 +62,8 @@ function runGame(engine: Engine, stage: HTMLElement, canvas: HTMLCanvasElement) 
   function obey(command: Command) {
     if (command === "mute") return toggleMuted()
     sound.wake()
+    // Keys pressed as the game ends must not throw away a score that has no name yet.
+    if (scoreboard.isNaming()) return
     if (command === "start") {
       if (waitingToStart) begin()
       else if (engine.status().phase === "over") restart()
@@ -78,6 +84,7 @@ function runGame(engine: Engine, stage: HTMLElement, canvas: HTMLCanvasElement) 
     engine.setClearStyle(settings.clearStyle)
     keyboard.releaseAll()
     stamps.clear()
+    scoreboard.beginGame()
     unspentMs = 0
   }
 
@@ -93,10 +100,16 @@ function runGame(engine: Engine, stage: HTMLElement, canvas: HTMLCanvasElement) 
     const events = engine.takeEvents()
     sound.play(events)
     stamps.show(events)
+    // Games with the debug tools do not count.
+    if (events.some(event => event.type === "gameEnded") && !options.has("debug")) {
+      scoreboard.enter(status.score, status.level)
+    }
     const strengths = [...PREVIEW_STRENGTHS]
     if (status.holdUsed) strengths[0] = USED_HOLD_STRENGTH
-    printer.print(engine.draw(), strengths)
+    const heat = boostHeat(status.boostFactor)
+    printer.print(engine.draw(), strengths, heat, reducedMotion.matches ? 0 : heat)
     panels.showStatus(status)
+    boost.show(status, events)
     panels.showMessage(currentMessage(status.phase))
   }
 

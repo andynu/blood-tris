@@ -42,6 +42,8 @@ export function listenToKeyboard(onCommand: (command: Command) => void) {
   let pressedButtons = 0
 
   addEventListener("keydown", event => {
+    // Someone is typing a name.
+    if (event.target instanceof HTMLInputElement) return
     // While Command is down, macOS never says that other keys were let go.
     if (event.metaKey) heldKeys.clear()
     if (event.metaKey || event.ctrlKey || event.altKey) return

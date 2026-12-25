@@ -26,6 +26,11 @@ pub const SOFT_DROP_SPEEDUP: u32 = 20
 pub const ROWS_PER_LEVEL: u32 = 10
 pub const HIGHEST_SCORE: u32 = 999999999
 
+/// Clearing rows multiplies every point for a while. The more rows at once, the
+/// larger the multiplier and the longer it lasts. Entry 0 is for one row.
+pub const BOOST_FACTORS: [u32; 4] = [2, 3, 4, 5]
+pub const BOOST_DURATIONS_MS: [u32; 4] = [5000, 8000, 11000, 15000]
+
 /// A board cell holds `EMPTY` or the kind of the piece that filled it.
 pub const EMPTY: u8 = 0
 pub const KIND_I: u8 = 1
@@ -98,6 +103,9 @@ pub struct Game {
     pub combo: u32,
     /// Whether the last clear was four rows, so another earns the bonus.
     pub four_row_streak: bool,
+    /// Multiplies every point while `boost_left_ms` runs. 1 when there is no boost.
+    pub boost_factor: u32,
+    pub boost_left_ms: u32,
     pub events: [Event; 64],
     pub event_count: u64,
 
@@ -116,7 +124,8 @@ pub fn Game.new(seed: u64) -> Game {
     let game = Game {
         cells: [EMPTY; 240], falling: Piece.default(), held_kind: EMPTY, hold_used: false,
         queue: [EMPTY; 14], queue_length: 0, phase: .Playing, score: 0, cleared_row_total: 0,
-        level: 1, combo: 0, four_row_streak: false, events: [.Held; 64], event_count: 0, seed,
+        level: 1, combo: 0, four_row_streak: false, boost_factor: 1, boost_left_ms: 0,
+        events: [.Held; 64], event_count: 0, seed,
         bags_dealt: 0, fall_progress: 0, lock_elapsed_ms: 0, lock_reset_count: 0, deepest_row: 0,
         shift_direction: 0, shift_charge_ms: 0,
     }
@@ -375,7 +384,7 @@ fn drop_to_floor(mut game: Game) {
     let landing = game.landing_piece()
     let distance = landing.row - game.falling.row
     game.falling = landing
-    add_points(mut game, 2 * distance.to_u32())
+    let _ = add_points(mut game, 2 * distance.to_u32())
     emit(mut game, .HardDropped { piece: landing, distance })
     lock_falling_piece(mut game)
 }
@@ -435,7 +444,7 @@ fn apply_gravity(mut game: Game, soft_dropping: bool) {
             return
         }
         if soft_dropping {
-            add_points(mut game, 1)
+            let _ = add_points(mut game, 1)
             emit(mut game, .SoftDropped)
         }
     }
@@ -510,8 +519,32 @@ pub fn count_rows(row_mask: u32) -> u32 {
 }
 
 /// The score stops at its limit, because overflowing would end the program.
-fn add_points(mut game: Game, points: u32) {
-    game.score = std.num.min(game.score + std.num.min(points, HIGHEST_SCORE), HIGHEST_SCORE)
+/// Returns the points after the boost.
+fn add_points(mut game: Game, points: u32) -> u32 {
+    let boosted = std.num.min(points, HIGHEST_SCORE / game.boost_factor) * game.boost_factor
+    game.score = std.num.min(game.score + boosted, HIGHEST_SCORE)
+    boosted
+}
+
+/// Start or restart a boost. A smaller clear never replaces a larger boost.
+fn begin_boost(mut game: Game, row_count: u32) {
+    let size = (std.num.clamp(row_count, 1, 4) - 1).to_u64()
+    if BOOST_FACTORS[size] < game.boost_factor { return }
+    game.boost_factor = BOOST_FACTORS[size]
+    game.boost_left_ms = BOOST_DURATIONS_MS[size]
+}
+
+fn run_boost(mut game: Game) {
+    game.boost_left_ms -= std.num.min(STEP_MS, game.boost_left_ms)
+    if game.boost_left_ms == 0 { game.boost_factor = 1 }
+}
+
+/// How much of the boost's time is left, in thousandths.
+pub fn Game.boost_share(game: Game) -> u32 {
+    for size in 0..4u64 {
+        if BOOST_FACTORS[size] == game.boost_factor { return game.boost_left_ms * 1000 / BOOST_DURATIONS_MS[size] }
+    }
+    0
 }
 
 fn award_clear(mut game: Game, row_mask: u32) {
@@ -526,8 +559,9 @@ fn award_clear(mut game: Game, row_mask: u32) {
     }
     if back_to_back { base_points = base_points * 3 / 2 }
     game.combo += 1
-    let points = (base_points + 50 * (game.combo - 1)) * game.level
-    add_points(mut game, points)
+    // An earlier boost counts for this clear. The one it earns starts after it.
+    let points = add_points(mut game, (base_points + 50 * (game.combo - 1)) * game.level)
+    begin_boost(mut game, row_count)
     game.four_row_streak = is_four
     game.cleared_row_total += row_count
     emit(mut game, .Cleared { row_mask, row_count, points, combo: game.combo, back_to_back })
@@ -543,6 +577,7 @@ fn award_clear(mut game: Game, row_mask: u32) {
 /// Advance the game by one step of `STEP_MS`.
 pub fn Game.advance(mut game: Game, held_buttons: u32, pressed_buttons: u32) {
     if game.phase != .Playing { return }
+    run_boost(mut game)
     if pressed_buttons & BUTTON_HOLD != 0 { swap_held(mut game) }
     if game.phase != .Playing { return }
     if pressed_buttons & BUTTON_ROTATE_CLOCKWISE != 0 { rotate(mut game, 1) }
