@@ -3,6 +3,8 @@
 // Keys, while playing:
 //   1 2 3 4   set up that many rows, ready to clear by dropping the piece
 //   5 to 0    set up one row with a power in it: transfusion, clot, hemorrhage, melt, leech, heartbeat
+//   -         drop a tumor on some rubble
+//   =         four rows with a tumor that has spread, ready to cure
 //   b         how rows clear: mixed, slosh or burst
 //   l         one level up
 //
@@ -17,11 +19,15 @@
 import {
   type Button, BUTTONS, CLEAR_STYLES, type ClearStyle, COLUMNS, type Engine, HIDDEN_ROWS, ROWS, STEP_MS,
 } from "./engine.ts"
+import { TUMOR } from "./powers.ts"
 
 const KIND_LETTERS = " IOTSZJL"
 const HIGHEST_DEBUG_LEVEL = 20
 /** Transfusion, clot, hemorrhage, melt, leech and heartbeat. */
 const KEYS_FOR_POWERS = ["5", "6", "7", "8", "9", "0"]
+const INFECTED = 8
+/** Rows and columns around the tumor that `setUpCure` puts down. */
+const SPREAD_CELLS = [[ROWS - 5, 4], [ROWS - 5, 5], [ROWS - 6, 5], [ROWS - 4, 3], [ROWS - 2, 3], [ROWS - 2, 2], [ROWS - 1, 2]]
 /** Of an upright I turned clockwise. */
 const LOWEST_CELL = 3
 /** Full rows but for the last column. Something is left on top, to watch it fall. */
@@ -77,8 +83,22 @@ export function createDebugTools(engine: Engine, clock: Clock, settings: Setting
     clock.run(0, 0)
   }
 
+  function setUpTumor() {
+    setBoard([...ROWS_TO_CLEAR.map(row => row.replace("S", ".")), ...ROWS_BELOW])
+    setFalling("T", 2, 2, 3)
+    engine.debugSetPower(TUMOR, 1)
+    clock.run(0, 0)
+  }
+
+  function setUpCure() {
+    setUpClear(4)
+    for (const [row, column] of SPREAD_CELLS) engine.debugSetCellPower(row, column, INFECTED)
+    engine.debugSetCellPower(ROWS - 4, 4, TUMOR)
+    clock.run(0, 0)
+  }
+
   function showNotice() {
-    notice.textContent = `debug. 1 to 4: rows, 5 to 0: powers, then space. b: ${settings.clearStyle}. l: level up.`
+    notice.textContent = `debug. 1 to 4: rows, 5 to 0: powers, - tumor, = cure, then space. b: ${settings.clearStyle}. l: level up.`
     notice.hidden = false
   }
 
@@ -87,6 +107,8 @@ export function createDebugTools(engine: Engine, clock: Clock, settings: Setting
     if (/^[1-4]$/.test(event.key)) setUpClear(Number(event.key))
     const power = KEYS_FOR_POWERS.indexOf(event.key) + 1
     if (power > 0) setUpPower(power)
+    if (event.key === "-") setUpTumor()
+    if (event.key === "=") setUpCure()
     if (event.key === "b") {
       settings.clearStyle = CLEAR_STYLES[(CLEAR_STYLES.indexOf(settings.clearStyle) + 1) % CLEAR_STYLES.length]
       engine.setClearStyle(settings.clearStyle)

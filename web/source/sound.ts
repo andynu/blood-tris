@@ -156,6 +156,14 @@ export function createSound() {
         playNoise({ from: 1200, to: 140, seconds: 0.45, volume: 0.2, sharpness: 2 })
         return playTone({ from: 260, to: 60, seconds: 0.4, volume: 0.16 })
       case "leeched": return playSquelch(0.16)
+      case "tumorLanded":
+        playTone({ from: 116, to: 55, seconds: 0.6, volume: 0.14, shape: "sawtooth" })
+        return playTone({ from: 123, to: 58, seconds: 0.6, volume: 0.12, shape: "sawtooth" })
+      case "infected":
+        playSquelch(0.1)
+        return playTone({ from: 155, to: 110, seconds: 0.2, volume: 0.06, shape: "sawtooth" })
+      case "tumorRemoved": return playTone({ from: 220, to: 293.66, seconds: 0.25, volume: 0.11, shape: "triangle" })
+      case "cured": return playPower()
       case "beat": return playHeartbeat()
       case "droppedOnBeat": return playTone({ from: 587.33, to: 587.33, seconds: 0.22, volume: 0.12, shape: "triangle" })
     }

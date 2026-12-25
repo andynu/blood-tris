@@ -28,7 +28,7 @@ fn World.advance(mut world: World, held_buttons: u32, pressed_buttons: u32) {
     world.spray.advance()
 }
 
-pub const STATUS_LENGTH: u64 = 16
+pub const STATUS_LENGTH: u64 = 17
 pub const NUMBERS_PER_EVENT: u64 = 6
 
 @export("bloodtris_world_size")
@@ -91,7 +91,7 @@ pub fn draw_spray(world: [World], mut mass: [f32]) -> u32 {
 /// rows left in this level, height of the stack, score multiplier, and how much
 /// of its time is left in thousandths. Then the powers: the one in the falling piece,
 /// straight lines to come, milliseconds of clot, whether a liquid piece is here or
-/// next, and milliseconds of leech and heartbeat.
+/// next, milliseconds of leech and heartbeat, and milliseconds until a tumor spreads.
 @export("bloodtris_read_status")
 pub fn read_status(world: [World], mut status: [i32]) {
     if status.len() < STATUS_LENGTH { return }
@@ -116,6 +116,7 @@ pub fn read_status(world: [World], mut status: [i32]) {
     status[13] = if powers.falling_melts || powers.melt_next { 1 } else { 0 }
     status[14] = powers.leech_left_ms.to_i32()
     status[15] = powers.heartbeat_left_ms.to_i32()
+    status[16] = if world[0].game.has_tumor() { (SPREAD_MS - powers.spread_ms).to_i32() } else { 0 }
 }
 
 /// An event as a code and up to five numbers. The codes are repeated in `engine.ts`.
@@ -140,6 +141,10 @@ fn event_numbers(event: Event) -> [i32; 6] {
         .Leeched { .. } => [15, 0, 0, 0, 0, 0]
         .Beat => [16, 0, 0, 0, 0, 0]
         .DroppedOnBeat => [17, 0, 0, 0, 0, 0]
+        .TumorLanded => [18, 0, 0, 0, 0, 0]
+        .Infected { .. } => [19, 0, 0, 0, 0, 0]
+        .TumorRemoved => [20, 0, 0, 0, 0, 0]
+        .Cured { healed_count, points } => [21, healed_count.to_i32(), points.to_i32(), 0, 0, 0]
     }
 }
 
@@ -165,6 +170,13 @@ pub fn debug_set_cell(mut world: [World], row: i32, column: i32, kind: u32) {
     }
 }
 
+/// Put a power, a tumor or an infection in a filled cell of the board.
+@export("bloodtris_debug_set_cell_power")
+pub fn debug_set_cell_power(mut world: [World], row: i32, column: i32, power: u32) {
+    if power.to_u64() >= CELL_POWER_KINDS || world[0].game.kind_at(row, column) == EMPTY { return }
+    world[0].game.cell_powers[cell_index(row, column)] = power.to_u8()
+}
+
 /// Jump to a level as if enough rows had been cleared.
 @export("bloodtris_debug_set_level")
 pub fn debug_set_level(mut world: [World], level: u32) {
@@ -187,7 +199,7 @@ pub fn debug_set_falling(mut world: [World], kind: u32, rotation: i32, row: i32,
 /// Put a power in one cell of the falling piece.
 @export("bloodtris_debug_set_power")
 pub fn debug_set_power(mut world: [World], power: u32, cell: u32) {
-    if power > POWER_COUNT.to_u32() || cell > 3 { return }
+    if power > TUMOR.to_u32() || cell > 3 { return }
     world[0].game.powers.falling = power.to_u8()
     world[0].game.powers.falling_cell = cell
 }

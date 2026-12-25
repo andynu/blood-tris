@@ -18,6 +18,21 @@ pub const POWER_LEECH: u8 = 5
 pub const POWER_HEARTBEAT: u8 = 6
 pub const POWER_COUNT: u8 = 6
 
+/// The one bad thing a piece can carry. It wakes when it lands, and infects the
+/// blocks around it until its own cell is cleared.
+pub const TUMOR: u8 = 7
+/// A block it has spread to. Rows with one of these clear, but pay nothing.
+pub const INFECTED: u8 = 8
+/// One more than the largest value a cell's power can have.
+const CELL_POWER_KINDS: u64 = 9
+
+pub const TUMOR_ODDS: u64 = 80
+pub const TUMOR_FIRST_LEVEL: u32 = 3
+pub const SPREAD_MS: u32 = 8000
+pub const MOST_INFECTED: u32 = 12
+/// Points at level 1 for each block healed by a cure, the tumor included.
+pub const CURE_POINTS: u32 = 100
+
 /// One piece in this many carries a power.
 pub const POWER_ODDS: u32 = 40
 /// Out of these draws, one is a transfusion and two are each of the others.
@@ -51,6 +66,9 @@ pub struct Powers {
     pub clot_left_ms: u32,
     pub leech_left_ms: u32,
     pub heartbeat_left_ms: u32,
+    /// Time since the tumor last spread.
+    pub spread_ms: u32,
+    spread_count: u64,
     /// One piece in this many carries a power. 0 for never.
     pub odds: u32,
     pieces_dealt: u64,
@@ -60,7 +78,7 @@ fn new_powers() -> Powers {
     Powers {
         falling: NO_POWER, falling_cell: 0, held: NO_POWER, held_cell: 0, line_pieces_left: 0,
         falling_melts: false, melt_next: false, clot_left_ms: 0, leech_left_ms: 0, heartbeat_left_ms: 0,
-        odds: POWER_ODDS, pieces_dealt: 0,
+        spread_ms: 0, spread_count: 0, odds: POWER_ODDS, pieces_dealt: 0,
     }
 }
 
@@ -77,6 +95,10 @@ fn deal_power(mut game: Game) -> (u8, u32) {
     game.powers.pieces_dealt += 1
     if game.powers.odds == 0 { return (NO_POWER, 0) }
     let draw = std.rand.splitmix_word(game.seed + POWER_SEED_OFFSET, game.powers.pieces_dealt)
+    let may_be_tumor = game.level >= TUMOR_FIRST_LEVEL && game.powers.held != TUMOR && !game.has_tumor()
+    if may_be_tumor && std.rand.splitmix_word(draw, 3) % TUMOR_ODDS == 0 {
+        return (TUMOR, (std.rand.splitmix_word(draw, 2) % CELLS_PER_PIECE).to_u32())
+    }
     if draw % game.powers.odds.to_u64() != 0 { return (NO_POWER, 0) }
     let choice = std.rand.splitmix_word(draw, 1) % POWER_DRAWS
     let cell = std.rand.splitmix_word(draw, 2) % CELLS_PER_PIECE
@@ -90,6 +112,10 @@ fn deal_power(mut game: Game) -> (u8, u32) {
 fn place_power(mut game: Game, cells: [Cell; 4]) {
     let cell = cells[game.powers.falling_cell.to_u64()]
     game.cell_powers[cell_index(cell.row, cell.column)] = game.powers.falling
+    if game.powers.falling == TUMOR {
+        game.powers.spread_ms = 0
+        emit(mut game, .TumorLanded)
+    }
 }
 
 /// The empty cell a drop of liquid would find: the lowest, then the nearest to `column`.
@@ -123,8 +149,8 @@ fn pour_falling_piece(mut game: Game) {
 // ---- setting off ----
 
 /// How many of each power lie in the rows about to be cleared.
-fn powers_in_rows(game: Game, row_mask: u32) -> [u32; 7] {
-    let counts: [u32; 7] = [0; 7]
+fn powers_in_rows(game: Game, row_mask: u32) -> [u32; 9] {
+    let counts: [u32; 9] = [0; 9]
     for row in 0..ROWS {
         if row_mask & row_bit(row) == 0 { continue }
         for column in 0..COLUMNS { counts[game.cell_powers[cell_index(row, column)].to_u64()] += 1 }
@@ -132,7 +158,7 @@ fn powers_in_rows(game: Game, row_mask: u32) -> [u32; 7] {
     counts
 }
 
-fn set_off_powers(mut game: Game, counts: [u32; 7]) {
+fn set_off_powers(mut game: Game, counts: [u32; 9]) {
     for power in 1..=POWER_COUNT {
         for _ in 0..counts[power.to_u64()] { set_off(mut game, power) }
     }
@@ -161,8 +187,10 @@ fn burst_bottom_rows(mut game: Game) {
         if has_cells { row_mask |= row_bit(row) }
     }
     if row_mask == 0 { return }
+    let removes_tumor = powers_in_rows(game, row_mask)[TUMOR.to_u64()] > 0
     remove_rows(mut game, row_mask)
     emit(mut game, .Hemorrhaged { row_mask })
+    if removes_tumor { emit(mut game, .TumorRemoved) }
 }
 
 // ---- while they last ----
@@ -177,9 +205,25 @@ pub fn Game.tallest_cell(game: Game) -> Option<Cell> {
     .None
 }
 
+/// What a leech bites next: a sick block if one is on top of its column, or else the tallest.
+pub fn Game.leech_meal(game: Game) -> Option<Cell> {
+    for row in 0..ROWS {
+        for column in 0..COLUMNS {
+            if game.cell_powers[cell_index(row, column)] < TUMOR { continue }
+            let is_covered = false
+            for above in 0..row {
+                if game.kind_at(above, column) != EMPTY { is_covered = true }
+            }
+            if !is_covered { return .Some(Cell { row, column }) }
+        }
+    }
+    game.tallest_cell()
+}
+
 fn bite(mut game: Game) {
-    let .Some(cell) = game.tallest_cell() else { return }
+    let .Some(cell) = game.leech_meal() else { return }
     let index = cell_index(cell.row, cell.column)
+    if game.cell_powers[index] == TUMOR { emit(mut game, .TumorRemoved) }
     game.cells[index] = EMPTY
     game.cell_powers[index] = NO_POWER
     emit(mut game, .Leeched { cell })
@@ -188,6 +232,7 @@ fn bite(mut game: Game) {
 fn count_down(mut left_ms: u32) { left_ms -= std.num.min(STEP_MS, left_ms) }
 
 fn run_powers(mut game: Game) {
+    run_tumor(mut game)
     count_down(mut game.powers.clot_left_ms)
     if game.powers.leech_left_ms > 0 {
         count_down(mut game.powers.leech_left_ms)
@@ -213,4 +258,82 @@ fn drop_on_beat(mut game: Game) {
     game.boost_left_ms = std.num.max(game.boost_left_ms, BEAT_BOOST_MS)
     game.boost_full_ms = game.boost_left_ms
     emit(mut game, .DroppedOnBeat)
+}
+
+// ---- the tumor ----
+
+pub fn Game.has_tumor(game: Game) -> bool { game.cell_powers.any({ power => power == TUMOR }) }
+
+pub fn Game.infected_count(game: Game) -> u32 {
+    let infected_count: u32 = 0
+    for power in game.cell_powers {
+        if power == INFECTED { infected_count += 1 }
+    }
+    infected_count
+}
+
+/// Rows of `row_mask` with nothing sick in them. Only these pay.
+fn healthy_row_count(game: Game, row_mask: u32) -> u32 {
+    let healthy_count: u32 = 0
+    for row in 0..ROWS {
+        if row_mask & row_bit(row) == 0 { continue }
+        let is_healthy = true
+        for column in 0..COLUMNS {
+            if game.cell_powers[cell_index(row, column)] >= TUMOR { is_healthy = false }
+        }
+        if is_healthy { healthy_count += 1 }
+    }
+    healthy_count
+}
+
+/// Nothing spreads while time is thick with a clot.
+fn run_tumor(mut game: Game) {
+    if game.powers.clot_left_ms > 0 || !game.has_tumor() { return }
+    game.powers.spread_ms += STEP_MS
+    if game.powers.spread_ms < SPREAD_MS { return }
+    game.powers.spread_ms = 0
+    spread(mut game)
+}
+
+/// A healthy, filled block that holds no power and touches a sick one.
+fn can_catch_it(game: Game, row: i32, column: i32) -> bool {
+    if game.kind_at(row, column) == EMPTY || game.cell_powers[cell_index(row, column)] != NO_POWER { return false }
+    for neighbor in cells_beside(Cell { row, column }) {
+        if !is_inside(neighbor.row, neighbor.column) { continue }
+        if game.cell_powers[cell_index(neighbor.row, neighbor.column)] >= TUMOR { return true }
+    }
+    false
+}
+
+fn spread(mut game: Game) {
+    if game.infected_count() >= MOST_INFECTED { return }
+    let candidate_count: u64 = 0
+    for row in 0..ROWS {
+        for column in 0..COLUMNS {
+            if can_catch_it(game, row, column) { candidate_count += 1 }
+        }
+    }
+    if candidate_count == 0 { return }
+    game.powers.spread_count += 1
+    let chosen = std.rand.splitmix_word(game.seed + POWER_SEED_OFFSET + 1, game.powers.spread_count) % candidate_count
+    for row in 0..ROWS {
+        for column in 0..COLUMNS {
+            if !can_catch_it(game, row, column) { continue }
+            if chosen == 0 {
+                game.cell_powers[cell_index(row, column)] = INFECTED
+                emit(mut game, .Infected { cell: Cell { row, column } })
+                return
+            }
+            chosen -= 1
+        }
+    }
+}
+
+/// Four rows at once, the tumor among them, heal everything it infected.
+fn cure(mut game: Game, healed_count: u32) {
+    for i in 0..CELL_COUNT {
+        if game.cell_powers[i] == INFECTED { game.cell_powers[i] = NO_POWER }
+    }
+    let points = add_points(mut game, CURE_POINTS * healed_count * game.level)
+    emit(mut game, .Cured { healed_count, points })
 }

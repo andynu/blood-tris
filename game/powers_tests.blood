@@ -30,7 +30,7 @@ fn count_events(game: Game, wanted: Event) -> u32 {
 
 test "about one piece in forty carries a power, and every power turns up" {
     let game = Game.new(3)
-    let counts: [u32; 7] = [0; 7]
+    let counts: [u32; 9] = [0; 9]
     for _ in 0..40000u32 {
         let (power, cell) = deal_power(mut game)
         assert cell < 4
@@ -180,6 +180,104 @@ test "the heart beats 25 times, and drops on the beat raise the boost" {
     assert game.boost_factor == 3
 }
 
+// ---- the tumor ----
+
+/// The bottom `row_count` rows full but for the left column, a tumor in the lowest,
+/// three infected blocks above it, and an upright I falling into the gap.
+fn sick_game(row_count: i32) -> Game {
+    let game = game_with(KIND_I)
+    for row in (ROWS - 6)..ROWS {
+        for column in 1..COLUMNS { game.cells[cell_index(row, column)] = KIND_J }
+        if row < ROWS - row_count { game.cells[cell_index(row, 2)] = EMPTY }
+    }
+    game.cell_powers[cell_index(ROWS - 1, 5)] = TUMOR
+    for row in (ROWS - 6)..(ROWS - 3) { game.cell_powers[cell_index(row, 5)] = INFECTED }
+    game.falling = Piece { kind: KIND_I, rotation: 1, row: 8, column: -2 }
+    game
+}
+
+test "a tumor is dealt from level three, and only one at a time" {
+    let game = Game.new(3)
+    for _ in 0..8000u32 { assert deal_power(mut game).0 != TUMOR }
+    game.level = 3
+    let tumor_count: u32 = 0
+    for _ in 0..8000u32 {
+        if deal_power(mut game).0 == TUMOR { tumor_count += 1 }
+    }
+    assert tumor_count > 65 && tumor_count < 140
+    game.cell_powers[cell_index(ROWS - 1, 0)] = TUMOR
+    for _ in 0..8000u32 { assert deal_power(mut game).0 != TUMOR }
+}
+
+test "a tumor infects one touching block every eight seconds, up to twelve" {
+    let game = game_with(KIND_O)
+    draw_floor(mut game, ["#####.....", "#####.....", "#####.....", "#####.....", "########.."])
+    game.cell_powers[cell_index(ROWS - 1, 7)] = TUMOR
+    for _ in 0..(SPREAD_MS / STEP_MS - 1) { run_tumor(mut game) }
+    assert game.infected_count() == 0
+    run_tumor(mut game)
+    // Its only neighbor.
+    assert game.infected_count() == 1 && game.cell_powers[cell_index(ROWS - 1, 6)] == INFECTED
+    for _ in 0..30u32 { spread(mut game) }
+    assert game.infected_count() == MOST_INFECTED
+    for i in 0..CELL_COUNT {
+        if game.cell_powers[i] == INFECTED { assert game.cells[i] != EMPTY }
+    }
+}
+
+test "a clot holds the tumor still" {
+    let game = sick_game(4)
+    game.powers.clot_left_ms = CLOT_MS
+    for _ in 0..(SPREAD_MS / STEP_MS) { run_tumor(mut game) }
+    assert game.infected_count() == 3
+}
+
+test "infected rows clear but pay nothing, and healthy ones among them still do" {
+    let game = game_with(KIND_I)
+    draw_floor(mut game, [".#########", ".#########", "##........"])
+    game.falling = Piece { kind: KIND_I, rotation: 1, row: ROWS - 5, column: -2 }
+    game.cell_powers[cell_index(ROWS - 2, 4)] = INFECTED
+    game.cell_powers[cell_index(ROWS - 3, 4)] = INFECTED
+    let copy = game.clone()
+    press(mut game, BUTTON_HARD_DROP)
+    assert game.cleared_row_total == 2 && game.score == 0 && game.boost_factor == 1
+    copy.cell_powers[cell_index(ROWS - 3, 4)] = NO_POWER
+    press(mut copy, BUTTON_HARD_DROP)
+    assert copy.cleared_row_total == 2 && copy.score == 100 && copy.boost_factor == 2
+}
+
+test "four rows with the tumor among them cure everything and pay a bonus" {
+    let game = sick_game(4)
+    game.falling.row = ROWS - 4
+    press(mut game, BUTTON_HARD_DROP)
+    assert game.cleared_row_total == 4
+    assert !game.has_tumor() && game.infected_count() == 0
+    // 800 for the rows, then 100 for each of four sick blocks at the boost they earned.
+    assert game.score == 800 + 400 * 5
+    assert count_events(game, .Cured { healed_count: 4, points: 2000 }) == 1
+}
+
+test "a smaller clear removes the tumor, but what it infected stays" {
+    let game = sick_game(1)
+    game.falling.row = ROWS - 4
+    press(mut game, BUTTON_HARD_DROP)
+    assert game.cleared_row_total == 1
+    assert !game.has_tumor() && game.infected_count() == 3
+    assert count_events(game, .TumorRemoved) == 1
+    for _ in 0..(3 * SPREAD_MS / STEP_MS) { run_tumor(mut game) }
+    assert game.infected_count() == 3
+}
+
+test "a leech goes for sick blocks it can reach, and leaves buried ones" {
+    let game = game_with(KIND_O)
+    draw_floor(mut game, ["#.........", "#.........", "#...#....."])
+    game.cell_powers[cell_index(ROWS - 1, 0)] = INFECTED
+    assert game.leech_meal() == .Some(Cell { row: ROWS - 3, column: 0 })
+    game.cell_powers[cell_index(ROWS - 1, 4)] = TUMOR
+    bite(mut game)
+    assert !game.has_tumor() && game.kind_at(ROWS - 1, 4) == EMPTY
+}
+
 // ---- everything at once ----
 
 test "random play with powers everywhere stays sound" (seed: u64) {
@@ -204,7 +302,7 @@ test "random play with powers everywhere stays sound" (seed: u64) {
                         world.game.cells[cell_index(row, column)] = KIND_J
                     }
                 }
-                let planted = (std.rand.splitmix_word(step_index, row.to_u64()) % 6 + 1).to_u8()
+                let planted = (std.rand.splitmix_word(step_index, row.to_u64()) % 8 + 1).to_u8()
                 world.game.cell_powers[cell_index(row, (gap + 3) % COLUMNS)] = planted
                 world.game.cell_powers[cell_index(row, gap)] = NO_POWER
             }

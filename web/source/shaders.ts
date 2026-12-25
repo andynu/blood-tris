@@ -13,6 +13,7 @@ import {
   COLUMNS, HIDDEN_ROWS, LIQUID_CAPACITY, MERGE_CAPACITY, PREVIEW_COUNT, RING_CAPACITY, ROWS, SCENE_FIELDS,
   STRIP_LOOKUP_LENGTH, VISIBLE_ROWS, WAVE_COLUMNS,
 } from "./engine.ts"
+import { TUMOR } from "./powers.ts"
 import { BOARD_LEFT, BOARD_TOP, STAGE_COLUMNS, STAGE_ROWS, TEXT_AREAS } from "./layout.ts"
 
 const SCENE_UNIFORMS = SCENE_FIELDS.map(field => {
@@ -154,8 +155,28 @@ const POWER_MARKS = `
 const int POWER_SYMBOLS[${POWER_SYMBOLS.length}] = int[${POWER_SYMBOLS.length}](${POWER_SYMBOLS.join(", ")});
 const float SYMBOL_DOT = .1;
 
+/** A tumor is black with a red core that throbs. What it infects goes dark and veined. */
+vec4 mark_sickness(vec4 printed, int power, vec2 within_cell) {
+  float edge_distance = rounded_box_distance(within_cell, vec2(.46), .16);
+  if (edge_distance > 0.) return printed;
+  float from_middle = length(within_cell);
+  float angle = atan(within_cell.y, within_cell.x);
+  float throb = .5 + .5 * sin(goo_seconds * 4.);
+  bool is_tumor = power == ${TUMOR};
+  // Veins wind outward from the middle.
+  float winding = angle * (is_tumor ? 7. : 5.) + sin(from_middle * 17. + goo_seconds * .9) * 1.3;
+  float vein = smoothstep(.72, .98, cos(winding)) * smoothstep(.06, .16, from_middle);
+  vec3 vein_color = vec3(.80, .05, .16);
+  if (!is_tumor) return vec4(mix(printed.rgb * .5, vein_color, vein), mix(printed.a * .38, .85, vein));
+  float core = 1. - smoothstep(.13 + .05 * throb, .19 + .06 * throb, from_middle);
+  float rim = smoothstep(-.07, -.02, edge_distance);
+  float lit = max(max(core, vein * .8), rim * .75);
+  return vec4(mix(vein_color, vec3(1., .62, .66), core * throb), max(lit, .03));
+}
+
 /** A cell that holds a power glows, with the power's symbol on it. */
 vec4 mark_power(vec4 printed, int power, vec2 within_cell) {
+  if (power >= ${TUMOR}) return mark_sickness(printed, power, within_cell);
   if (power == 0 || rounded_box_distance(within_cell, vec2(.43), .12) > 0.) return printed;
   ivec2 symbol_dot = ivec2(floor(within_cell / SYMBOL_DOT + 3.5));
   bool inside = all(greaterThanEqual(symbol_dot, ivec2(0))) && all(lessThan(symbol_dot, ivec2(7)));

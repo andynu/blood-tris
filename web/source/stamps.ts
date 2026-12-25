@@ -1,6 +1,6 @@
 // Rubber stamps that slam onto the board for the big moments.
 import type { GameEvent } from "./engine.ts"
-import { POWERS } from "./powers.ts"
+import { POWERS, TUMOR } from "./powers.ts"
 
 const MOST_AT_ONCE = 3
 /** Each noise seed gives a different worn edge. index.html has a filter for each. */
@@ -11,6 +11,9 @@ type Stamp = { words: string; large: boolean }
 function stampsFor(event: GameEvent): Stamp[] {
   if (event.type === "levelRaised") return [{ words: `level ${event.level}`, large: false }]
   if (event.type === "powerStarted") return [{ words: POWERS[event.power].name, large: true }]
+  if (event.type === "tumorLanded") return [{ words: POWERS[TUMOR].name, large: true }]
+  if (event.type === "tumorRemoved") return [{ words: "source removed", large: false }]
+  if (event.type === "cured") return [{ words: "cured", large: true }]
   if (event.type === "droppedOnBeat") return [{ words: "on the beat", large: false }]
   if (event.type !== "cleared") return []
   const stamps: Stamp[] = []

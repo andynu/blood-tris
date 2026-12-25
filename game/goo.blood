@@ -353,7 +353,7 @@ fn advance_leech(mut goo: Goo, game: Game) {
     let hungry = game.powers.leech_left_ms > 0 && game.phase == .Playing
     goo.leech_size = std.f32.clamp(goo.leech_size + (if hungry { LEECH_GROWTH } else { -LEECH_GROWTH }), 0.0, 1.0)
     if !hungry { return }
-    let .Some(cell) = game.tallest_cell() else { return }
+    let .Some(cell) = game.leech_meal() else { return }
     let top = cell_centre(cell)
     let just_arrived = goo.leech_size <= LEECH_GROWTH
     let haste: f32 = if just_arrived || goo.calm { 1.0 } else { LEECH_HASTE }
@@ -419,6 +419,7 @@ fn react(mut goo: Goo, game: Game, event: Event, hard_dropped: bool) {
             begin_burst(mut goo, row_mask)
         }
         .Leeched { cell } => queue_splash(mut goo, cell)
+        .Cured { .. } => begin_ring(mut goo, Point { x: 5.0, y: 14.0 }, HARD_DROP_IMPACT)
         .Beat => { goo.dip.velocity += BEAT_KICK }
         .Cleared { row_mask, row_count, .. } => {
             // The rows under a merging piece are moving, so let it set at once.

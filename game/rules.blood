@@ -94,6 +94,11 @@ pub enum Event {
     Leeched { cell: Cell },
     Beat,
     DroppedOnBeat,
+    TumorLanded,
+    Infected { cell: Cell },
+    /// The tumor is gone, but not what it infected.
+    TumorRemoved,
+    Cured { healed_count: u32, points: u32 },
 }
 
 /// `@repr(C)` because the whole game lives in memory that JavaScript allocates.
@@ -521,8 +526,13 @@ fn lock_falling_piece(mut game: Game) {
         }
     } else {
         let power_counts = powers_in_rows(game, row_mask)
+        let removes_tumor = power_counts[TUMOR.to_u64()] > 0
+        let cures = removes_tumor && count_rows(row_mask) == 4
+        let sick_count = game.infected_count() + power_counts[TUMOR.to_u64()]
+        let paying_rows = if cures { 4 } else { healthy_row_count(game, row_mask) }
         remove_rows(mut game, row_mask)
-        award_clear(mut game, row_mask)
+        award_clear(mut game, row_mask, paying_rows)
+        if cures { cure(mut game, sick_count) } else if removes_tumor { emit(mut game, .TumorRemoved) }
         set_off_powers(mut game, power_counts)
     }
     game.hold_used = false
@@ -600,11 +610,13 @@ pub fn Game.boost_share(game: Game) -> u32 {
     if game.boost_left_ms == 0 { 0 } else { game.boost_left_ms * 1000 / game.boost_full_ms }
 }
 
-fn award_clear(mut game: Game, row_mask: u32) {
+/// `paying_rows` is how many of the rows were healthy. The others earn nothing.
+fn award_clear(mut game: Game, row_mask: u32, paying_rows: u32) {
     let row_count = count_rows(row_mask)
     let is_four = row_count == 4
     let back_to_back = is_four && game.four_row_streak
-    let base_points: u32 = match row_count {
+    let base_points: u32 = match paying_rows {
+        0u32 => 0
         1u32 => 100
         2u32 => 300
         3u32 => 500
@@ -613,8 +625,9 @@ fn award_clear(mut game: Game, row_mask: u32) {
     if back_to_back { base_points = base_points * 3 / 2 }
     game.combo += 1
     // An earlier boost counts for this clear. The one it earns starts after it.
-    let points = add_points(mut game, (base_points + 50 * (game.combo - 1)) * game.level)
-    begin_boost(mut game, row_count)
+    let combo_points: u32 = if paying_rows == 0 { 0 } else { 50 * (game.combo - 1) }
+    let points = add_points(mut game, (base_points + combo_points) * game.level)
+    if paying_rows > 0 { begin_boost(mut game, paying_rows) }
     game.four_row_streak = is_four
     game.cleared_row_total += row_count
     emit(mut game, .Cleared { row_mask, row_count, points, combo: game.combo, back_to_back })

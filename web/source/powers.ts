@@ -11,7 +11,10 @@ export const POWERS: Record<number, Power> = {
   4: { name: "melt", description: "next piece fills holes" },
   5: { name: "leech", description: "eats the tallest column" },
   6: { name: "heartbeat", description: "drop on the beat" },
+  7: { name: "metastasis", description: "spreads. clear its source" },
 }
+export const TUMOR = 7
+const SPREAD_MS = 8000
 const TRANSFUSION_PIECES = 5
 const CLOT_MS = 10000
 const LEECH_MS = 8000
@@ -36,7 +39,7 @@ export function createPowerList() {
   }
 
   const carried = addLine("carried")
-  const running = new Map([1, 2, 4, 5, 6].map(power => [power, addLine("running")]))
+  const running = new Map([1, 2, 4, 5, 6, TUMOR].map(power => [power, addLine("running")]))
 
   function showLine(line: Line, power: number, share: number) {
     line.element.hidden = share <= 0
@@ -58,6 +61,7 @@ export function createPowerList() {
         [4, status.isMelting ? 1 : 0],
         [5, status.leechLeftMs / LEECH_MS],
         [6, status.heartbeatLeftMs / HEARTBEAT_MS],
+        [TUMOR, status.spreadsInMs / SPREAD_MS],
       ]
       for (const [power, share] of shares) showLine(running.get(power)!, power, Math.min(1, share))
     },
