@@ -104,6 +104,7 @@ body {
 }
 .corner-button:hover { color: #fff; }
 .corner-button:focus-visible { outline: 1px solid var(--bright-red); outline-offset: 3px; }
+.thumb button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 #sound-button { right: calc(.9 * var(--cell)); }
 #fullscreen-button { right: calc(4.6 * var(--cell)); }
 
