@@ -1,5 +1,6 @@
 // Names for the powers, and the list that says which are at work.
 import type { Status } from "./engine.ts"
+import { createPowerIcon } from "./pictures.ts"
 
 type Power = { name: string; description: string }
 
@@ -14,9 +15,12 @@ export const POWERS: Record<number, Power> = {
   7: { name: "metastasis", description: "spreads. clear its source" },
   9: { name: "anemia", description: "clear it within 10 pieces" },
 }
+export const TRANSFUSION = 1
 export const CLOT = 2
+export const HEMORRHAGE = 3
 export const MELT = 4
 export const LEECH = 5
+export const HEARTBEAT = 6
 export const TUMOR = 7
 export const INFECTED = 8
 export const ANEMIA = 9
@@ -47,7 +51,15 @@ export function createPowerList() {
   }
 
   const carried = addLine("carried")
-  const running = new Map([1, 2, 4, 5, 6, TUMOR, ANEMIA].map(power => [power, addLine("running")]))
+  const running = new Map([TRANSFUSION, CLOT, MELT, LEECH, HEARTBEAT, TUMOR, ANEMIA].map(power => {
+    const line = addLine("running")
+    // Phones have room for this and the time left, but not for the words.
+    const icon = document.createElement("div")
+    icon.className = power >= TUMOR ? "power-icon bad" : "power-icon"
+    icon.append(createPowerIcon(power))
+    line.element.prepend(icon)
+    return [power, line]
+  }))
 
   function showLine(line: Line, power: number, share: number) {
     line.element.hidden = share <= 0
@@ -64,11 +76,11 @@ export function createPowerList() {
     show(status: Status) {
       showLine(carried, status.carriedPower || 1, status.carriedPower && status.phase !== "over" ? 1 : 0)
       const shares: [number, number][] = [
-        [1, status.linePiecesLeft / TRANSFUSION_PIECES],
-        [2, status.clotLeftMs / CLOT_MS],
-        [4, status.isMelting ? 1 : 0],
-        [5, status.leechLeftMs / LEECH_MS],
-        [6, status.heartbeatLeftMs / HEARTBEAT_MS],
+        [TRANSFUSION, status.linePiecesLeft / TRANSFUSION_PIECES],
+        [CLOT, status.clotLeftMs / CLOT_MS],
+        [MELT, status.isMelting ? 1 : 0],
+        [LEECH, status.leechLeftMs / LEECH_MS],
+        [HEARTBEAT, status.heartbeatLeftMs / HEARTBEAT_MS],
         [TUMOR, status.spreadsInMs / SPREAD_MS],
         [ANEMIA, status.anemiaPiecesLeft / ANEMIA_PIECES],
       ]

@@ -14,8 +14,8 @@ const CLICKED_FALL_MS = 150
 const CLICK_AFTER_LIFT_MS = 100
 
 type Actions = {
-  /** A tap on the stage, away from any control. */
-  onTap(): void
+  /** A tap on the stage, away from any control, or on a button that says so. */
+  onStart(): void
   onPause(): void
   onRestart(): void
   /** The buttons came or went, so there is more or less room for the stage. */
@@ -99,7 +99,11 @@ export function createTouchControls(keyboard: Keyboard, actions: Actions) {
   document.getElementById("restart-button")!.addEventListener("click", actions.onRestart)
   // A click, because browsers do not let a bare touch start the sound.
   stage.addEventListener("click", event => {
-    if (inUse && !(event.target as Element).closest("button, form, a")) actions.onTap()
+    const target = event.target as Element
+    // On a phone, start and go on are buttons among others, too close for a stray tap to count.
+    const isPhone = page.dataset.view !== "wide"
+    const isAway = inUse && !isPhone && !target.closest("button, form, a")
+    if (isAway || target.closest("[data-start]")) actions.onStart()
   })
 
   addEventListener("pointerdown", event => {

@@ -16,7 +16,7 @@ The rules and the physics are written in [Blood](https://github.com/anomalyco/bl
 | c | Hold |
 | p, r, m | Pause, restart, sound |
 
-Touch screens get on-screen buttons. The calm button turns off the wobble, splashes and flashes. Until you press it, calm follows your system's reduced motion setting.
+Touch screens get on-screen buttons, and phones a layout of their own: the board fills the screen, and a tap on the hold box holds a piece. The calm button turns off the wobble, splashes and flashes. Until you press it, calm follows your system's reduced motion setting.
 
 Clearing rows multiplies your points for a few seconds, and clearing more before the time runs out adds to the multiplier, up to ×20.
 
@@ -61,6 +61,8 @@ Add `?debug` to the address for keys that set up each power and clear, `?seed=5`
 | `game/goo.blood`, `slosh.blood`, `spray.blood` | Gelatin and merging, draining rows, droplets |
 | `game/scene.blood`, `exports.blood` | What the renderer reads, and the functions JavaScript calls |
 | `web/source/shaders.ts` | The drawing |
+| `web/source/layout.ts` | Where the board goes on desktops, tablets and phones |
+| `web/source/pictures.ts` | The powers' pictures, typed out dot by dot |
 | `web/source/` | Keys, touch, sound, words, layout |
 
 The effects can read the game but never change it, so no wobble can move a cell. Tuning constants are named and at the top of each file.

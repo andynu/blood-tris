@@ -13,6 +13,9 @@ import {
   COLUMNS, HIDDEN_ROWS, LIQUID_CAPACITY, MERGE_CAPACITY, PREVIEW_COUNT, RING_CAPACITY, ROWS, SCENE_FIELDS,
   STRIP_LOOKUP_LENGTH, VISIBLE_ROWS, WAVE_COLUMNS,
 } from "./engine.ts"
+import {
+  BURST_PICTURE, CROSS_PICTURE, DROP_PICTURE, HEART_PICTURE, HOURGLASS_PICTURE, LEECH_PICTURE,
+} from "./pictures.ts"
 import { ANEMIA, CLOT, LEECH, MELT, TUMOR } from "./powers.ts"
 import { BOARD_LEFT, BOARD_TOP, STAGE_COLUMNS, STAGE_ROWS, TEXT_AREAS } from "./layout.ts"
 
@@ -135,64 +138,10 @@ vec4 dry_ink(int kind, vec3 normal, vec2 within_cell) {
 }
 `
 
-/** Seven rows of seven dots for each power, in the order of powers.blood. */
-const POWER_SYMBOLS = [
-  // Transfusion: a cross.
-  ["0011100", "0011100", "1111111", "1111111", "1111111", "0011100", "0011100"],
-  // Clot: blank here, because it has a finer picture of its own below.
-  ["0000000", "0000000", "0000000", "0000000", "0000000", "0000000", "0000000"],
-  // Hemorrhage: a burst.
-  ["1001001", "0101010", "0011100", "1111111", "0011100", "0101010", "1001001"],
-  // Melt and leech: blank here, because they have finer pictures of their own below.
-  ["0000000", "0000000", "0000000", "0000000", "0000000", "0000000", "0000000"],
-  ["0000000", "0000000", "0000000", "0000000", "0000000", "0000000", "0000000"],
-  // Heartbeat: a heart.
-  ["0110110", "1111111", "1111111", "1111111", "0111110", "0011100", "0001000"],
-].flat().map(row => parseInt(row, 2))
-
-/** The leech, from a hand-drawn picture: # is red, o is the pupil or a tooth. Keep it recognizable. */
-const LEECH_PICTURE = [
-  "........#####.",
-  "......####.###",
-  ".....####.o.##",
-  "....######.###",
-  "....#########.",
-  "...##########.",
-  "...#####.o.o..",
-  "..#####.......",
-  "######........",
-  ".###..........",
-]
-
-/** The drop for melt, from the same hand-drawn sheet. */
-const DROP_PICTURE = [
-  "...#...",
-  "...#...",
-  "..###..",
-  "..###..",
-  ".#####.",
-  ".#####.",
-  "#######",
-  "#######",
-  "#######",
-  ".#####.",
-  "..###..",
-]
-
-/** The hourglass for clot, from the same sheet. g is its gray glass. */
-const HOURGLASS_PICTURE = [
-  "ggggggggg",
-  "g.......g",
-  ".g#....g.",
-  "..g###g..",
-  "...g.g...",
-  "...g#g...",
-  "...g.g...",
-  "..g..#g..",
-  ".g#####g.",
-  "g#######g",
-  "ggggggggg",
-]
+/** Seven rows of seven dots for each power, in the order of powers.blood. Those with finer pictures are blank. */
+const BLANK = Array<string>(7).fill(".......")
+const POWER_SYMBOLS = [CROSS_PICTURE, BLANK, BURST_PICTURE, BLANK, BLANK, HEART_PICTURE]
+  .flat().map(row => parseInt(row.replaceAll("#", "1").replaceAll(".", "0"), 2))
 
 /**
  * A shader function that says what a picture has at a point: 0 is paper, 1 is
@@ -711,8 +660,6 @@ vec4 ghost_ink(vec2 point) {
   return vec4(GRAY, mix(.16, .52, outline));
 }
 
-const float PREVIEW_SCALE = .78;
-
 float dry_cell_distance(vec2 within_cell) {
   return rounded_box_distance(within_cell, vec2(.5 - CELL_INSET), CELL_CORNER_RADIUS);
 }
@@ -720,13 +667,13 @@ float dry_cell_distance(vec2 within_cell) {
 vec4 preview_ink(vec2 stage_point) {
   for (int preview = 0; preview < ${PREVIEW_COUNT}; preview++) {
     int kind = int(preview_kinds[preview]);
-    vec2 point = (stage_point - preview_centres[preview]) / PREVIEW_SCALE;
+    vec2 point = (stage_point - preview_centres[preview]) / preview_scale;
     if (kind == 0 || abs(point.x) > 2.2 || abs(point.y) > 1.2) continue;
     for (int i = 0; i < 4; i++) {
       vec2 within_cell = point - preview_cells[preview * 4 + i];
       float edge_distance = dry_cell_distance(within_cell);
       if (edge_distance > 0.) continue;
-      float spacing = 1. / (dots_per_cell * PREVIEW_SCALE);
+      float spacing = 1. / (dots_per_cell * preview_scale);
       vec3 normal = normal_from_heights(
         cushion_height(edge_distance, CELL_BEVEL),
         cushion_height(dry_cell_distance(within_cell + vec2(spacing, 0.)), CELL_BEVEL),
@@ -771,6 +718,7 @@ vec4 board_ink(vec2 point) {
 
 vec4 dust_ink(vec2 stage_point, vec2 dot_index) {
   if (random_at(dot_index) < .9976) return NO_INK;
+  if (is_phone && any(greaterThan(abs(stage_point - BOARD_ORIGIN - BOARD_SIZE * .5), BOARD_SIZE * .5))) return NO_INK;
   for (int i = 0; i < TEXT_AREAS.length(); i++) {
     vec2 start = TEXT_AREAS[i].xy;
     vec2 end = TEXT_AREAS[i].zw;
@@ -822,6 +770,12 @@ const vec4 TEXT_AREAS[${TEXT_AREAS.length}] = vec4[${TEXT_AREAS.length}](
 
 ${SCENE_UNIFORMS}
 uniform float dots_per_cell;
+/** The place on the stage at the canvas's top left corner. */
+uniform vec2 view_origin;
+/** On a phone the canvas shows only the board and a little around it, and words lie close by. */
+uniform bool is_phone;
+/** How large the held and coming pieces are, next to those on the board. */
+uniform float preview_scale;
 uniform vec2 preview_centres[${PREVIEW_COUNT}];
 uniform float preview_strength[${PREVIEW_COUNT}];
 uniform usampler2D stack_texture;
@@ -839,7 +793,7 @@ vec4 larger_dot(vec4 first, vec4 second) { return first.a > second.a ? first : s
 void main() {
   vec2 dot_index = floor(gl_FragCoord.xy);
   float stagger = mod(dot_index.y, 2.) * .5;
-  vec2 stage_point = (dot_index + vec2(.5 + stagger, .5)) / dots_per_cell;
+  vec2 stage_point = (dot_index + vec2(.5 + stagger, .5)) / dots_per_cell + view_origin;
   vec2 point = stage_point - BOARD_ORIGIN;
   vec2 dipped_point = point - vec2(0., board_dip);
 

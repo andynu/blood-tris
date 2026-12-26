@@ -23,9 +23,11 @@
     <canvas id="board" role="img" aria-label="the board"></canvas>
 
     <h1 class="title">blood-tris</h1>
-    <button id="calm-button" class="corner-button" type="button" title="no wobble, splashes or flashes">calm off</button>
-    <button id="fullscreen-button" class="corner-button" type="button" hidden>full screen</button>
-    <button id="sound-button" class="corner-button" type="button" title="m">sound on</button>
+    <div class="settings">
+      <button id="calm-button" class="corner-button" type="button" title="no wobble, splashes or flashes">calm off</button>
+      <button id="fullscreen-button" class="corner-button" type="button" hidden>full screen</button>
+      <button id="sound-button" class="corner-button" type="button" title="m">sound on</button>
+    </div>
 
     <section class="panel hold-panel"><h2>hold</h2></section>
     <section class="panel next-panel"><h2>next</h2></section>
@@ -66,20 +68,23 @@
     <div class="message" id="ready-message" hidden>
       <p>fill a row to drain it.</p>
       <p class="call"><span class="for-keys">press enter</span><span class="for-touch">tap</span> to start.</p>
+      <button class="for-phone" type="button" data-start>start</button>
     </div>
     <div class="message" id="paused-message" hidden>
       <p><strong class="stamp">paused</strong></p>
       <p class="call"><span class="for-keys">press p</span><span class="for-touch">tap</span> to go on.</p>
+      <button class="for-phone" type="button" data-start>go on</button>
     </div>
     <div class="message" id="over-message" hidden>
       <p><strong class="stamp large">game over</strong></p>
-      <p><span id="final-score">0</span> points.</p>
+      <p class="points"><span id="final-score">0</span> points.</p>
       <form id="name-form" hidden>
         <label for="name-field" class="call">your name:</label>
         <input id="name-field" type="text" autocomplete="off" spellcheck="false">
         <button class="for-touch" type="submit">save</button>
       </form>
       <p class="call again"><span class="for-keys">press enter</span><span class="for-touch">tap</span> to play again.</p>
+      <button class="for-phone" type="button" data-start>play again</button>
     </div>
     <section id="scoreboard" aria-label="ten best scores"><ol id="scores"></ol></section>
     <p class="message" id="problem" role="alert" hidden></p>
@@ -99,7 +104,7 @@
     <div class="thumb right-thumb">
       <button type="button" data-button="rotateCounterclockwise">turn<br>back</button>
       <button type="button" data-button="rotateClockwise">turn</button>
-      <button type="button" data-button="hold">hold</button>
+      <button type="button" data-button="hold" class="hold-key">hold</button>
       <button type="button" data-button="hardDrop" class="main">drop</button>
     </div>
   </div>

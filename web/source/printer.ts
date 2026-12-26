@@ -2,7 +2,7 @@
 import {
   COLUMNS, MASS_COLUMNS, MASS_ROWS, type Picture, SCENE_FIELDS, STRIP_CAPACITY, STRIP_LOOKUP_LENGTH,
 } from "./engine.ts"
-import { DOT_PITCH, PREVIEW_CENTRES, STAGE_COLUMNS, STAGE_ROWS } from "./layout.ts"
+import { BOARD_LEFT, BOARD_TOP, DOT_PITCH, type View } from "./layout.ts"
 import { COVER_VERTEX_SHADER, INK_FRAGMENT_SHADER, PRINT_FRAGMENT_SHADER } from "./shaders.ts"
 
 const LARGEST_PIXEL_RATIO = 3
@@ -79,7 +79,6 @@ export function createPrinter(canvas: HTMLCanvasElement) {
   graphics.uniform1i(inkUniform("stack_texture"), TEXTURE_UNITS.stack)
   graphics.uniform1i(inkUniform("strip_lookup"), TEXTURE_UNITS.stripLookup)
   graphics.uniform1i(inkUniform("spray_texture"), TEXTURE_UNITS.spray)
-  graphics.uniform2fv(inkUniform("preview_centres"), PREVIEW_CENTRES.flat())
   graphics.useProgram(printProgram)
   graphics.uniform1i(printUniform("ink_texture"), TEXTURE_UNITS.ink)
 
@@ -92,12 +91,12 @@ export function createPrinter(canvas: HTMLCanvasElement) {
   }
 
   return {
-    resize(cellSize: number) {
+    resize({ kind, cellSize, width, height, boardLeft, boardTop, previewCentres, previewCellSize }: View) {
       const pixelRatio = Math.min(LARGEST_PIXEL_RATIO, devicePixelRatio)
-      canvas.width = Math.round(STAGE_COLUMNS * cellSize * pixelRatio)
-      canvas.height = Math.round(STAGE_ROWS * cellSize * pixelRatio)
-      dotColumns = Math.round(STAGE_COLUMNS * cellSize / DOT_PITCH)
-      dotRows = Math.round(STAGE_ROWS * cellSize / DOT_PITCH)
+      canvas.width = Math.round(width * pixelRatio)
+      canvas.height = Math.round(height * pixelRatio)
+      dotColumns = Math.round(width / DOT_PITCH)
+      dotRows = Math.round(height / DOT_PITCH)
 
       bindTexture(TEXTURE_UNITS.ink, inkTexture)
       graphics.texImage2D(graphics.TEXTURE_2D, 0, graphics.RGBA8, dotColumns, dotRows, 0, graphics.RGBA, graphics.UNSIGNED_BYTE, null)
@@ -106,6 +105,15 @@ export function createPrinter(canvas: HTMLCanvasElement) {
 
       graphics.useProgram(inkProgram)
       graphics.uniform1f(inkUniform("dots_per_cell"), cellSize / DOT_PITCH)
+      const originColumn = BOARD_LEFT - boardLeft / cellSize
+      const originRow = BOARD_TOP - boardTop / cellSize
+      graphics.uniform2f(inkUniform("view_origin"), originColumn, originRow)
+      graphics.uniform1i(inkUniform("is_phone"), Number(kind !== "wide"))
+      graphics.uniform1f(inkUniform("preview_scale"), previewCellSize / cellSize)
+      graphics.uniform2fv(
+        inkUniform("preview_centres"),
+        previewCentres.flatMap(([x, y]) => [originColumn + x / cellSize, originRow + y / cellSize]),
+      )
       graphics.useProgram(printProgram)
       graphics.uniform2f(printUniform("canvas_size"), canvas.width, canvas.height)
       graphics.uniform1f(printUniform("dot_pitch"), DOT_PITCH * pixelRatio)

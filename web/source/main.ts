@@ -5,7 +5,7 @@ import { createDebugTools } from "./debug.ts"
 import { CLEAR_STYLES, type ClearStyle, type Engine, loadEngine, STEP_MS } from "./engine.ts"
 import { createFullscreenButton } from "./fullscreen.ts"
 import { type Command, listenToKeyboard } from "./keyboard.ts"
-import { fitCellSize, needsCompactText, PREVIEW_STRENGTHS, USED_HOLD_STRENGTH } from "./layout.ts"
+import { planView, PREVIEW_STRENGTHS, USED_HOLD_STRENGTH } from "./layout.ts"
 import { createPanels, type Message } from "./panels.ts"
 import { createPowerList } from "./powers.ts"
 import { createPrinter } from "./printer.ts"
@@ -31,7 +31,7 @@ function chosenClearStyle(): ClearStyle {
   return CLEAR_STYLES.find(style => style === options.get("clear")) ?? "mixed"
 }
 
-function runGame(engine: Engine, stage: HTMLElement, canvas: HTMLCanvasElement) {
+function runGame(engine: Engine, canvas: HTMLCanvasElement) {
   const sound = createSound()
   const panels = createPanels({ onSoundButton: toggleMuted })
   const stamps = createStamps(document.getElementById("stamps")!)
@@ -43,7 +43,7 @@ function runGame(engine: Engine, stage: HTMLElement, canvas: HTMLCanvasElement) 
   let printer = createPrinter(canvas)
   const keyboard = listenToKeyboard(obey)
   const touchControls = createTouchControls(keyboard, {
-    onTap: () => obey("start"),
+    onStart: () => obey("start"),
     onPause: () => obey("pause"),
     onRestart: () => obey("restart"),
     onChange: resize,
@@ -149,12 +149,21 @@ function runGame(engine: Engine, stage: HTMLElement, canvas: HTMLCanvasElement) 
     keepFrameTime(timesWorking, performance.now() - startedAt)
   }
 
+  /** The on-screen keyboard makes the window short, which would turn a phone's layout on its side. */
+  const isTyping = () => touchControls.isInUse() && document.activeElement instanceof HTMLInputElement
+
   function resize() {
-    const cellSize = fitCellSize(innerWidth, innerHeight, touchControls.isInUse())
-    const isCompact = needsCompactText(innerWidth, innerHeight, touchControls.isInUse())
-    document.documentElement.toggleAttribute("data-compact", isCompact)
-    stage.style.setProperty("--cell", `${cellSize}px`)
-    printer.resize(cellSize)
+    if (isTyping()) return
+    const view = planView(innerWidth, innerHeight, touchControls.isInUse())
+    const page = document.documentElement
+    page.dataset.view = view.kind
+    page.dataset.buttonRows = String(view.buttonRowCount)
+    page.style.setProperty("--cell", `${view.cellSize}px`)
+    page.style.setProperty("--board-left", `${view.boardLeft}px`)
+    page.style.setProperty("--board-top", `${view.boardTop}px`)
+    canvas.style.width = `${view.width}px`
+    canvas.style.height = `${view.height}px`
+    printer.resize(view)
     draw()
   }
 
@@ -175,6 +184,8 @@ function runGame(engine: Engine, stage: HTMLElement, canvas: HTMLCanvasElement) 
     resize()
   })
   addEventListener("resize", resize)
+  // Later, because the field still has the focus while this event is sent.
+  addEventListener("focusout", () => setTimeout(resize))
   addEventListener("blur", pauseWhenAway)
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) pauseWhenAway()
@@ -188,10 +199,9 @@ function runGame(engine: Engine, stage: HTMLElement, canvas: HTMLCanvasElement) 
   }
 }
 
-const stage = document.getElementById("stage")!
 const canvas = document.getElementById("board") as HTMLCanvasElement
 try {
-  runGame(await loadEngine("bloodtris.wasm"), stage, canvas)
+  runGame(await loadEngine("bloodtris.wasm"), canvas)
 } catch (problem) {
   const notice = document.getElementById("problem")!
   notice.textContent = problem instanceof Error ? problem.message : String(problem)

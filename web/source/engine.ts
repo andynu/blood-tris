@@ -1,6 +1,8 @@
 // The TypeScript side of game/exports.blood: loads the WebAssembly module and
 // turns its memory into named values.
-import { STAGE_COLUMNS, STAGE_ROWS } from "./layout.ts"
+import { COLUMNS, STAGE_COLUMNS, STAGE_ROWS, VISIBLE_ROWS } from "./layout.ts"
+
+export { COLUMNS, VISIBLE_ROWS }
 
 export type Phase = "playing" | "paused" | "over"
 const PHASES: Phase[] = ["playing", "paused", "over"]
@@ -17,8 +19,6 @@ export const BUTTONS = {
 export type Button = keyof typeof BUTTONS
 
 export const STEP_MS = 5
-export const COLUMNS = 10
-export const VISIBLE_ROWS = 20
 export const HIDDEN_ROWS = 4
 export const ROWS = VISIBLE_ROWS + HIDDEN_ROWS
 export const STRIP_CAPACITY = 32
