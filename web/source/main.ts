@@ -4,7 +4,7 @@ import { createDebugTools } from "./debug.ts"
 import { CLEAR_STYLES, type ClearStyle, type Engine, loadEngine, STEP_MS } from "./engine.ts"
 import { createFullscreenButton } from "./fullscreen.ts"
 import { type Command, listenToKeyboard } from "./keyboard.ts"
-import { fitCellSize, PREVIEW_STRENGTHS, USED_HOLD_STRENGTH } from "./layout.ts"
+import { fitCellSize, needsCompactText, PREVIEW_STRENGTHS, USED_HOLD_STRENGTH } from "./layout.ts"
 import { createPanels, type Message } from "./panels.ts"
 import { createPowerList } from "./powers.ts"
 import { createPrinter } from "./printer.ts"
@@ -150,6 +150,8 @@ function runGame(engine: Engine, stage: HTMLElement, canvas: HTMLCanvasElement) 
 
   function resize() {
     const cellSize = fitCellSize(innerWidth, innerHeight, touchControls.isInUse())
+    const isCompact = needsCompactText(innerWidth, innerHeight, touchControls.isInUse())
+    document.documentElement.toggleAttribute("data-compact", isCompact)
     stage.style.setProperty("--cell", `${cellSize}px`)
     printer.resize(cellSize)
     draw()

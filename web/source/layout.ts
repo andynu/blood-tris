@@ -38,6 +38,15 @@ const LARGEST_CELL = 48
 const TOUCH_ROOM_BESIDE = 260
 const TOUCH_ROOM_BELOW = 210
 
+/** Below this the words beside the board would be too small to read. */
+const SMALLEST_CELL_FOR_SIDE_TEXT = 22
+
+/** Whether a phone held upright should have its words under the board, at a readable size. */
+export function needsCompactText(windowWidth: number, windowHeight: number, hasTouchButtons: boolean): boolean {
+  return hasTouchButtons && windowHeight > windowWidth
+    && fitCellSize(windowWidth, windowHeight, hasTouchButtons) < SMALLEST_CELL_FOR_SIDE_TEXT
+}
+
 export function fitCellSize(windowWidth: number, windowHeight: number, hasTouchButtons: boolean): number {
   const isTall = windowHeight > windowWidth
   const roomBeside = hasTouchButtons && !isTall ? TOUCH_ROOM_BESIDE : 0

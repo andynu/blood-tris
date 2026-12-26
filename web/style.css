@@ -243,7 +243,7 @@ body {
 
 #powers {
   left: calc(1 * var(--cell));
-  top: calc(14.6 * var(--cell));
+  top: calc(15.1 * var(--cell));
   width: calc(6 * var(--cell));
   padding: 0;
   list-style: none;
@@ -324,7 +324,7 @@ body {
 .thumb .pressed { background: var(--red); border-color: var(--bright-red); color: #fff; }
 @media (orientation: portrait) {
   [data-touch] body { place-items: start center; }
-  #touch-controls { --key: min(88px, 21vw); }
+  #touch-controls { --key: min(88px, 21vw, 11.5vh); }
   .thumb { bottom: 14px; }
   .left-thumb { left: 14px; }
   .right-thumb { right: 14px; }
@@ -344,6 +344,61 @@ footer {
 footer a { position: relative; color: var(--bright-red); text-underline-offset: .2em; pointer-events: auto; }
 footer a:hover { color: #fff; }
 [data-touch] footer a::after { content: ""; position: absolute; inset: -10px -4px; }
+
+/* ---- a phone held upright: the numbers and powers go under the board, large enough to read ---- */
+
+[data-compact] #stage { overflow: visible; font-size: 12px; }
+[data-compact] .panel, [data-compact] #powers, [data-compact] .corner-button { font-size: 12px; }
+/* Beside the title it would lie over the falling piece. It goes under the pause button. */
+[data-compact] #fullscreen-button { left: calc(20 * var(--cell)); right: auto; top: calc(14 * var(--cell) + 60px); padding: 0; white-space: nowrap; }
+[data-compact] .numbers {
+  left: calc(1 * var(--cell));
+  right: calc(1 * var(--cell));
+  top: calc(23.5 * var(--cell));
+  display: grid;
+  grid-template-rows: auto auto;
+  grid-auto-flow: column;
+  justify-content: space-between;
+}
+[data-compact] .numbers dt { font-size: 12px; line-height: 1.3; }
+[data-compact] .numbers dd { margin: 0; font-size: 16px; }
+[data-compact] .numbers #next-level { grid-row: 1 / 3; align-self: center; width: 9ch; margin: 0; font-size: 12px; line-height: 1.4; }
+[data-compact] #powers {
+  top: calc(23.5 * var(--cell) + 44px);
+  width: calc(24 * var(--cell));
+  line-height: 1.3;
+}
+[data-compact] #powers li { margin-bottom: 4px; }
+[data-compact] #powers strong { display: inline; margin-right: 1ch; }
+[data-compact] #powers .time-left { width: 100%; }
+/* Four or more would reach the touch buttons in one column. */
+[data-compact] [data-message="none"] #powers:has(li:not([hidden]) ~ li:not([hidden]) ~ li:not([hidden]) ~ li:not([hidden])) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 1ch;
+}
+[data-compact] #powers li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-compact] .message { left: 0; width: 100%; }
+[data-compact] #over-message { top: calc(2.5 * var(--cell)); }
+[data-compact] #ready-message { top: calc(6 * var(--cell)); }
+/* It stops short of the buttons on the right. */
+[data-compact] #scoreboard { left: calc(.5 * var(--cell)); width: calc(19 * var(--cell)); }
+[data-compact] [data-message="over"] #scoreboard { top: calc(2.5 * var(--cell) + 150px); }
+[data-compact] #scores { line-height: 1.35; }
+/* The scores and the links use the same space as the numbers, at different times. */
+[data-compact] [data-message="ready"] .numbers, [data-compact] [data-message="over"] .numbers { display: none; }
+[data-compact] footer { display: none; }
+[data-compact] [data-message="ready"] footer, [data-compact] [data-message="paused"] footer {
+  display: block;
+  bottom: auto;
+  top: calc(23.5 * var(--cell) + 48px);
+  left: 50%;
+  width: max-content;
+  max-width: 100vw;
+  transform: translateX(-50%);
+  font-size: 12px;
+}
+[data-compact] [data-message="paused"] #powers, [data-compact] [data-message="over"] #powers { display: none; }
 
 #debug-notice {
   position: absolute;
