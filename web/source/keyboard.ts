@@ -52,6 +52,7 @@ export function listenToKeyboard(onCommand: (command: Command) => void) {
     // While Command is down, macOS never says that other keys were let go.
     if (event.metaKey) heldKeys.clear()
     if (event.metaKey || event.ctrlKey || event.altKey) return
+    if (event.target instanceof HTMLAnchorElement && event.code === "Enter") return
     // A focused control, such as the sound button, keeps Enter and Space for itself.
     if (event.target instanceof HTMLButtonElement && (event.code === "Enter" || event.code === "Space")) return
     const name = nameKey(event)

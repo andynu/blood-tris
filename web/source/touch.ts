@@ -84,7 +84,7 @@ export function createTouchControls(keyboard: Keyboard, actions: Actions) {
   document.getElementById("restart-button")!.addEventListener("click", actions.onRestart)
   // A click, because browsers do not let a bare touch start the sound.
   stage.addEventListener("click", event => {
-    if (inUse && !(event.target as Element).closest("button, form")) actions.onTap()
+    if (inUse && !(event.target as Element).closest("button, form, a")) actions.onTap()
   })
 
   addEventListener("pointerdown", event => {
