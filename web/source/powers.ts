@@ -18,13 +18,15 @@ export const CLOT = 2
 export const MELT = 4
 export const LEECH = 5
 export const TUMOR = 7
+export const INFECTED = 8
 export const ANEMIA = 9
-const ANEMIA_PIECES = 10
-const SPREAD_MS = 8000
-const TRANSFUSION_PIECES = 5
-const CLOT_MS = 10000
-const LEECH_MS = 8000
-const HEARTBEAT_MS = 15000
+// As in game/powers.blood. web/tests/shared_numbers.test.ts checks that they agree.
+export const ANEMIA_PIECES = 10
+export const SPREAD_MS = 8000
+export const TRANSFUSION_PIECES = 5
+export const CLOT_MS = 10000
+export const LEECH_MS = 8000
+export const HEARTBEAT_MS = 15000
 
 type Line = { element: HTMLElement; name: HTMLElement; description: HTMLElement }
 

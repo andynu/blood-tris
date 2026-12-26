@@ -110,7 +110,7 @@ export type GameEvent =
   | { type: "anemiaCleared" }
   | { type: "ruptured" }
 
-function decodeEvent(numbers: Int32Array): GameEvent | undefined {
+export function decodeEvent(numbers: Int32Array): GameEvent | undefined {
   const [code, first, second, third, fourth] = numbers
   switch (code) {
     case 1: return { type: "spawned" }
@@ -199,15 +199,15 @@ type Exports = {
 const MASS_PER_CELL = 6
 export const MASS_COLUMNS = STAGE_COLUMNS * MASS_PER_CELL
 export const MASS_ROWS = STAGE_ROWS * MASS_PER_CELL
-const MASS_LENGTH = MASS_COLUMNS * MASS_ROWS
+export const MASS_LENGTH = MASS_COLUMNS * MASS_ROWS
 
 /** How cleared rows leave. "mixed" sloshes one to three rows and bursts four. */
 export const CLEAR_STYLES = ["mixed", "slosh", "burst"] as const
 export type ClearStyle = (typeof CLEAR_STYLES)[number]
 
-const STATUS_LENGTH = 18
-const NUMBERS_PER_EVENT = 6
-const EVENT_CAPACITY = 64
+export const STATUS_LENGTH = 18
+export const NUMBERS_PER_EVENT = 6
+export const EVENT_CAPACITY = 64
 const STACK_TEXELS_LENGTH = COLUMNS * STRIP_CAPACITY * 4
 
 export type Engine = ReturnType<typeof createEngine>
@@ -293,7 +293,7 @@ function createEngine(game: Exports) {
       }
       return events
     },
-    /** Lasts until the next \`start\`. */
+    /** Lasts until the next `start`. */
     setClearStyle(style: ClearStyle) {
       game.bloodtris_set_clear_style(world, 1, CLEAR_STYLES.indexOf(style))
     },

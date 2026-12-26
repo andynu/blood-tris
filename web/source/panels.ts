@@ -14,7 +14,7 @@ function findElement(name: string): HTMLElement {
 }
 
 /** Pieces fall faster at every level up to this one. See `fall_interval_us` in rules.blood. */
-const FASTEST_LEVEL = 20
+export const FASTEST_LEVEL = 20
 
 function describeNextLevel({ level, rowsToNextLevel }: Status): string {
   if (level >= FASTEST_LEVEL) return "top speed"

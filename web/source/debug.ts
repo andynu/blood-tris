@@ -21,13 +21,12 @@
 import {
   type Button, BUTTONS, CLEAR_STYLES, type ClearStyle, COLUMNS, type Engine, HIDDEN_ROWS, ROWS, STEP_MS,
 } from "./engine.ts"
-import { ANEMIA, TUMOR } from "./powers.ts"
+import { ANEMIA, INFECTED, TUMOR } from "./powers.ts"
 
 const KIND_LETTERS = " IOTSZJL"
 const HIGHEST_DEBUG_LEVEL = 20
 /** Transfusion, clot, hemorrhage, melt, leech and heartbeat. */
 const KEYS_FOR_POWERS = ["5", "6", "7", "8", "9", "0"]
-const INFECTED = 8
 /** Rows and columns around the tumor that `setUpCure` puts down. */
 const SPREAD_CELLS = [[ROWS - 5, 4], [ROWS - 5, 5], [ROWS - 6, 5], [ROWS - 4, 3], [ROWS - 2, 3], [ROWS - 2, 2], [ROWS - 1, 2]]
 /** Of an upright I turned clockwise. */

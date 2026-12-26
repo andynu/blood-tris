@@ -45,7 +45,7 @@ You need Node 24, Blood 0.0.22, and a Rust toolchain for its `wasm-ld`. There ar
 ```sh
 npm run build
 npm run serve     # http://127.0.0.1:4173
-npm test          # the Blood tests
+npm test          # the Blood tests, and that both languages agree on shared numbers
 npm run check     # type checks (needs deno), Blood check and lint
 ```
 
