@@ -703,7 +703,8 @@ vec4 leech_ink(vec2 point) {
 }
 
 vec4 ghost_ink(vec2 point) {
-  if (ghost_visible < .5 || length(point - ghost_cells[0]) > BODY_REACH) return NO_INK;
+  vec2 middle = (ghost_cells[0] + ghost_cells[1] + ghost_cells[2] + ghost_cells[3]) * .25;
+  if (ghost_visible < .5 || length(point - middle) > BODY_REACH) return NO_INK;
   float edge_distance = body_distance(point, ghost_cells);
   if (edge_distance > 0.) return NO_INK;
   float outline = smoothstep(-.10, -.05, edge_distance);
