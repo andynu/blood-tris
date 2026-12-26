@@ -107,6 +107,7 @@ body {
 .thumb button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 #sound-button { right: calc(.9 * var(--cell)); }
 #fullscreen-button { right: calc(4.6 * var(--cell)); }
+#calm-button { left: calc(5.3 * var(--cell)); }
 
 .hold-panel { left: calc(1 * var(--cell)); top: calc(2.4 * var(--cell)); }
 .next-panel { left: calc(20 * var(--cell)); top: calc(2.4 * var(--cell)); }
@@ -349,7 +350,8 @@ footer a:hover { color: #fff; }
 
 [data-compact] #stage { overflow: visible; font-size: 12px; }
 [data-compact] .panel, [data-compact] #powers, [data-compact] .corner-button { font-size: 12px; }
-/* Beside the title it would lie over the falling piece. It goes under the pause button. */
+/* Beside the title these would lie over the falling piece. They go under the pause button. */
+[data-compact] #calm-button { left: calc(20 * var(--cell)); top: calc(14 * var(--cell) + 88px); padding: 0; }
 [data-compact] #fullscreen-button { left: calc(20 * var(--cell)); right: auto; top: calc(14 * var(--cell) + 60px); padding: 0; white-space: nowrap; }
 [data-compact] .numbers {
   left: calc(1 * var(--cell));
@@ -456,11 +458,11 @@ footer a:hover { color: #fff; }
   100% { opacity: 0; transform: rotate(var(--tilt)) scale(.98); filter: blur(1.4px); }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  #mood::before { animation: none; transition: none; }
-  #over-message, [data-message="over"] #scoreboard { animation: none; }
-  #boost strong span { animation: none; }
-  .landing { animation-name: hold; }
-  /* Still one animation, because its end is what takes the stamp away. */
-  @keyframes hold { from, to { transform: rotate(var(--tilt)); } }
-}
+/* ---- calm mode, which calm.ts turns on and off ---- */
+
+[data-calm] #mood::before { animation: none; transition: none; }
+[data-calm] #over-message, [data-calm] [data-message="over"] #scoreboard { animation: none; }
+[data-calm] #boost strong span { animation: none; }
+/* Still one animation, because its end is what takes the stamp away. */
+[data-calm] .landing { animation-name: hold; }
+@keyframes hold { from, to { transform: rotate(var(--tilt)); } }

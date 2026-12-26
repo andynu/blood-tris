@@ -124,7 +124,7 @@ function createFire(canvas: HTMLCanvasElement) {
   }
 }
 
-export function createBoost(reducedMotion: MediaQueryList) {
+export function createBoost(isCalm: () => boolean) {
   const panel = document.getElementById("boost")!
   const digits = document.getElementById("boost-factor")!
   const score = document.getElementById("score")!
@@ -142,7 +142,7 @@ export function createBoost(reducedMotion: MediaQueryList) {
   }
 
   function punch(element: HTMLElement, size: number) {
-    if (reducedMotion.matches) return
+    if (isCalm()) return
     element.animate(
       [
         { transform: `scale(${size}) rotate(-7deg)` },
@@ -170,7 +170,7 @@ export function createBoost(reducedMotion: MediaQueryList) {
         punch(score, 1.15 + heat * 0.35)
       }
 
-      if (reducedMotion.matches) return fire.putOut()
+      if (isCalm()) return fire.putOut()
       const now = performance.now()
       if (phase === "paused" || now - lastStepAt < FIRE_STEP_MS) return
       lastStepAt = now

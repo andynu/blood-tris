@@ -1,5 +1,6 @@
 // Runs the game: keys in, fixed steps, picture out.
 import { boostHeat, createBoost } from "./boost.ts"
+import { createCalmMode } from "./calm.ts"
 import { createDebugTools } from "./debug.ts"
 import { CLEAR_STYLES, type ClearStyle, type Engine, loadEngine, STEP_MS } from "./engine.ts"
 import { createFullscreenButton } from "./fullscreen.ts"
@@ -20,7 +21,6 @@ const FRAME_TIMES_KEPT = 600
 // ?seed=5 repeats a game, ?clear=slosh or ?clear=burst picks one way for rows to clear,
 // and ?debug adds the tools in debug.ts.
 const options = new URLSearchParams(location.search)
-const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)")
 
 function newSeed(): number {
   const chosen = Number(options.get("seed"))
@@ -35,7 +35,8 @@ function runGame(engine: Engine, stage: HTMLElement, canvas: HTMLCanvasElement) 
   const sound = createSound()
   const panels = createPanels({ onSoundButton: toggleMuted })
   const stamps = createStamps(document.getElementById("stamps")!)
-  const boost = createBoost(reducedMotion)
+  const calmMode = createCalmMode(isCalm => engine.setCalm(isCalm))
+  const boost = createBoost(calmMode.isCalm)
   const powerList = createPowerList()
   createFullscreenButton()
   const scoreboard = createScoreboard()
@@ -91,7 +92,7 @@ function runGame(engine: Engine, stage: HTMLElement, canvas: HTMLCanvasElement) 
   }
 
   function restart() {
-    engine.start(newSeed(), reducedMotion.matches)
+    engine.start(newSeed(), calmMode.isCalm())
     engine.setClearStyle(settings.clearStyle)
     keyboard.releaseAll()
     stamps.clear()
@@ -118,7 +119,7 @@ function runGame(engine: Engine, stage: HTMLElement, canvas: HTMLCanvasElement) 
     const strengths = [...PREVIEW_STRENGTHS]
     if (status.holdUsed) strengths[0] = USED_HOLD_STRENGTH
     const heat = boostHeat(status.boostFactor)
-    printer.print(engine.draw(), strengths, heat, reducedMotion.matches ? 0 : heat)
+    printer.print(engine.draw(), strengths, heat, calmMode.isCalm() ? 0 : heat)
     panels.showStatus(status)
     boost.show(status, events)
     powerList.show(status)
@@ -164,7 +165,6 @@ function runGame(engine: Engine, stage: HTMLElement, canvas: HTMLCanvasElement) 
 
   restart()
   panels.showMuted(sound.isMuted())
-  reducedMotion.addEventListener("change", () => engine.setCalm(reducedMotion.matches))
   // The browser can take the graphics context away. Allowing it back needs preventDefault.
   canvas.addEventListener("webglcontextlost", event => {
     event.preventDefault()

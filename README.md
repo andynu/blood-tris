@@ -16,7 +16,7 @@ The rules and the physics are written in [Blood](https://github.com/anomalyco/bl
 | c | Hold |
 | p, r, m | Pause, restart, sound |
 
-Touch screens get on-screen buttons.
+Touch screens get on-screen buttons. The calm button turns off the wobble, splashes and flashes. Until you press it, calm follows your system's reduced motion setting.
 
 Clearing rows multiplies your points for a few seconds, and clearing more before the time runs out adds to the multiplier, up to ×20.
 

@@ -67,7 +67,6 @@ export function createPanels({ onSoundButton }: { onSoundButton: () => void }) {
       showDanger(status.stackHeight)
     },
     showMuted(muted: boolean) {
-      soundButton.setAttribute("aria-pressed", String(!muted))
       write(soundButton, muted ? "sound off" : "sound on")
     },
     showMessage(shown: Message | undefined) {
