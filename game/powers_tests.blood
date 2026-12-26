@@ -26,6 +26,14 @@ fn count_events(game: Game, wanted: Event) -> u32 {
     event_count
 }
 
+fn count_cures(game: Game) -> u32 {
+    let cure_count: u32 = 0
+    for i in 0..game.event_count {
+        if game.events[i] is .Cured { .. } { cure_count += 1 }
+    }
+    cure_count
+}
+
 // ---- dealing ----
 
 test "about one piece in forty carries a power, and every power turns up" {
@@ -91,10 +99,18 @@ test "a transfusion makes the next five pieces lines, then the queue goes on" {
     assert take_from_queue(mut game) == expected_after
 }
 
+test "a second transfusion adds its five lines to the first" {
+    let game = game_with(KIND_O)
+    set_off(mut game, POWER_TRANSFUSION)
+    set_off(mut game, POWER_TRANSFUSION)
+    assert game.powers.line_pieces_left == 10
+}
+
 test "a clot slows a fast game and stops the boost's clock, for ten seconds" {
     let game = game_ready_for(POWER_CLOT)
     game.level = 10
     set_off_by_clearing(mut game)
+    assert game.powers.clot_left_ms == 10000
     game.cells = [EMPTY; 240]
     let row_before = game.falling.row
     let boost_before = game.boost_left_ms
@@ -117,6 +133,25 @@ test "a hemorrhage takes the bottom three rows, full or not" {
     assert game.cleared_row_total == 1
 }
 
+test "a hemorrhage bursts only rows with something in them" {
+    let game = game_with(KIND_O)
+    set_off(mut game, POWER_HEMORRHAGE)
+    // Nothing but the start of the power itself.
+    assert game.event_count == 1
+    draw_floor(mut game, ["##........", "###......."])
+    set_off(mut game, POWER_HEMORRHAGE)
+    assert count_events(game, .Hemorrhaged { row_mask: row_bit(ROWS - 1) | row_bit(ROWS - 2) }) == 1
+    assert count_events(game, .TumorRemoved) == 0
+}
+
+test "a hemorrhage can take the tumor, and says so" {
+    let game = game_with(KIND_O)
+    draw_floor(mut game, ["###......."])
+    game.cell_powers[cell_index(ROWS - 1, 1)] = TUMOR
+    set_off(mut game, POWER_HEMORRHAGE)
+    assert !game.has_tumor() && count_events(game, .TumorRemoved) == 1
+}
+
 test "a liquid piece fills the lowest holes, even buried ones" {
     let game = game_with(KIND_O)
     draw_floor(mut game, ["##########", "#.########", "########.#"])
@@ -127,6 +162,21 @@ test "a liquid piece fills the lowest holes, even buried ones" {
     assert game.cleared_row_total == 3
     assert filled_cell_count(game) == 1
     assert !game.powers.falling_melts
+}
+
+test "a liquid piece's power ends up in one of the holes it fills" {
+    let game = game_with(KIND_O)
+    draw_floor(mut game, ["#.........", "####......"])
+    game.powers.falling = POWER_LEECH
+    game.powers.falling_cell = 0
+    pour_falling_piece(mut game)
+    let carrier_count: u32 = 0
+    for i in 0..CELL_COUNT {
+        if game.cell_powers[i] == NO_POWER { continue }
+        carrier_count += 1
+        assert game.cell_powers[i] == POWER_LEECH && game.cells[i] == KIND_O
+    }
+    assert carrier_count == 1
 }
 
 test "the melt goes to the next piece, and holding passes it on" {
@@ -180,6 +230,42 @@ test "the heart beats 25 times, and drops on the beat raise the boost" {
     assert game.boost_factor == 3
 }
 
+test "a hard drop on the beat raises the boost and says so" {
+    let game = game_with(KIND_O)
+    game.powers.heartbeat_left_ms = 15000
+    press(mut game, BUTTON_HARD_DROP)
+    assert game.boost_factor == 2 && count_events(game, .DroppedOnBeat) == 1
+    // With no boost running before it, this drop is what sets how long a full bar is.
+    assert game.boost_share() == 1000
+}
+
+test "a hard drop between two beats earns nothing extra" {
+    let game = game_with(KIND_O)
+    game.powers.heartbeat_left_ms = 14700
+    press(mut game, BUTTON_HARD_DROP)
+    assert game.boost_factor == 1 && count_events(game, .DroppedOnBeat) == 0
+}
+
+test "a beat never shortens a longer boost, or takes it past twenty" {
+    let game = game_with(KIND_O)
+    game.boost_factor = 20
+    game.boost_left_ms = 12000
+    game.powers.heartbeat_left_ms = 15000
+    drop_on_beat(mut game)
+    assert game.boost_factor == 20 && game.boost_left_ms == 12000
+}
+
+test "a drop counts as on the beat up to 110 ms either side of it" {
+    let since_beat_ms: [u32; 4] = [110, 115, 485, 490]
+    let expected_factors: [u32; 4] = [2, 1, 1, 2]
+    for i in 0..4u64 {
+        let game = game_with(KIND_O)
+        game.powers.heartbeat_left_ms = 15000 - since_beat_ms[i]
+        drop_on_beat(mut game)
+        assert game.boost_factor == expected_factors[i]
+    }
+}
+
 // ---- the tumor ----
 
 /// The bottom `row_count` rows full but for the left column, a tumor in the lowest,
@@ -209,17 +295,41 @@ test "a tumor is dealt from level three, and only one at a time" {
     for _ in 0..8000u32 { assert deal_power(mut game).0 != TUMOR }
 }
 
+test "no tumor is dealt while one is in hold" {
+    let game = Game.new(3)
+    game.level = 3
+    game.powers.held = TUMOR
+    for _ in 0..8000u32 { assert deal_power(mut game).0 != TUMOR }
+}
+
+test "a new tumor waits a full eight seconds before it spreads" {
+    let game = game_with(KIND_O)
+    game.powers.spread_ms = 7000
+    game.powers.falling = TUMOR
+    press(mut game, BUTTON_HARD_DROP)
+    assert game.has_tumor() && game.powers.spread_ms == 0
+}
+
+test "a tumor leaves blocks that hold a power alone" {
+    let game = game_with(KIND_O)
+    draw_floor(mut game, ["##........"])
+    game.cell_powers[cell_index(ROWS - 1, 0)] = TUMOR
+    game.cell_powers[cell_index(ROWS - 1, 1)] = ANEMIA
+    spread(mut game)
+    assert game.infected_count() == 0 && game.has_power(ANEMIA)
+}
+
 test "a tumor infects one touching block every eight seconds, up to twelve" {
     let game = game_with(KIND_O)
     draw_floor(mut game, ["#####.....", "#####.....", "#####.....", "#####.....", "########.."])
     game.cell_powers[cell_index(ROWS - 1, 7)] = TUMOR
-    for _ in 0..(SPREAD_MS / STEP_MS - 1) { run_tumor(mut game) }
+    for _ in 0..(8000 / STEP_MS - 1) { run_tumor(mut game) }
     assert game.infected_count() == 0
     run_tumor(mut game)
     // Its only neighbor.
     assert game.infected_count() == 1 && game.cell_powers[cell_index(ROWS - 1, 6)] == INFECTED
     for _ in 0..30u32 { spread(mut game) }
-    assert game.infected_count() == MOST_INFECTED
+    assert game.infected_count() == 12
     for i in 0..CELL_COUNT {
         if game.cell_powers[i] == INFECTED { assert game.cells[i] != EMPTY }
     }
@@ -268,6 +378,27 @@ test "a smaller clear removes the tumor, but what it infected stays" {
     assert game.infected_count() == 3
 }
 
+test "four rows without the tumor cure nothing" {
+    let game = sick_game(4)
+    game.falling.row = ROWS - 4
+    game.cell_powers[cell_index(ROWS - 1, 5)] = NO_POWER
+    game.cell_powers[cell_index(ROWS - 6, 5)] = TUMOR
+    press(mut game, BUTTON_HARD_DROP)
+    assert game.cleared_row_total == 4
+    // One infected block went with its row. The other is still there, and so is the tumor.
+    assert game.has_tumor() && game.infected_count() == 1
+    assert count_cures(game) == 0
+}
+
+test "three rows with the tumor among them are not enough for a cure" {
+    let game = sick_game(3)
+    game.falling.row = ROWS - 4
+    press(mut game, BUTTON_HARD_DROP)
+    assert game.cleared_row_total == 3
+    assert !game.has_tumor() && game.infected_count() == 3
+    assert count_cures(game) == 0 && count_events(game, .TumorRemoved) == 1
+}
+
 test "a leech goes for sick blocks it can reach, and leaves buried ones" {
     let game = game_with(KIND_O)
     draw_floor(mut game, ["#.........", "#.........", "#...#....."])
@@ -279,6 +410,23 @@ test "a leech goes for sick blocks it can reach, and leaves buried ones" {
 }
 
 // ---- anemia ----
+
+test "anemia is dealt from level two, and only one at a time" {
+    let game = Game.new(3)
+    for _ in 0..8000u32 { assert deal_power(mut game).0 != ANEMIA }
+    game.level = 2
+    let anemia_count: u32 = 0
+    for _ in 0..8000u32 {
+        if deal_power(mut game).0 == ANEMIA { anemia_count += 1 }
+    }
+    // About one piece in eighty.
+    assert anemia_count > 65 && anemia_count < 140
+    game.cell_powers[cell_index(ROWS - 1, 0)] = ANEMIA
+    for _ in 0..8000u32 { assert deal_power(mut game).0 != ANEMIA }
+    game.cell_powers[cell_index(ROWS - 1, 0)] = NO_POWER
+    game.powers.held = ANEMIA
+    for _ in 0..8000u32 { assert deal_power(mut game).0 != ANEMIA }
+}
 
 /// Lock a piece without letting it fill a row or pile up.
 fn place_harmless_piece(mut game: Game) {

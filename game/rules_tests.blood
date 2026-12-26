@@ -489,7 +489,7 @@ test "boosts stack while time is left, and end together" {
 test "stacking stops at the largest boost" {
     let game = game_with(KIND_I)
     for _ in 0..12u32 { boosted_points_for_clear(mut game, 4) }
-    assert game.boost_factor == LARGEST_BOOST
+    assert game.boost_factor == 20
 }
 
 test "a boost waits while the game is paused" {
@@ -589,6 +589,13 @@ test "turning on one floor does not give the resets back" {
     while !game.is_grounded() { game.advance(BUTTON_SOFT_DROP, 0) }
     assert game.falling.rotation == 0 && lowest_row(game.falling) == ROWS - 1
     assert game.lock_reset_count == LOCK_RESET_LIMIT
+}
+
+test "a boost cannot push the points past what a number can hold" {
+    let game = game_with(KIND_I)
+    game.boost_factor = 20
+    let _ = add_points(mut game, 900000000)
+    assert game.score > 999000000 && game.score <= HIGHEST_SCORE
 }
 
 test "the score stops at its limit instead of overflowing" {
